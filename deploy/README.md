@@ -5,7 +5,7 @@ Tidak ada port masuk yang dibutuhkan; TLS ditangani Cloudflare di edge.
 
 ```
 Internet ──► Cloudflare (HTTPS 443, sertifikat edge)
-               │  CNAME guru2 → ee374a47-d30b-4445-9cc0-f6640216dc54.cfargotunnel.com (proxied)
+               │  CNAME guru → ee374a47-d30b-4445-9cc0-f6640216dc54.cfargotunnel.com (proxied)
                ▼
         cloudflared (koneksi keluar QUIC dari 10.10.10.26)
                │
@@ -26,11 +26,13 @@ Internet ──► Cloudflare (HTTPS 443, sertifikat edge)
 ## Konfigurasi yang aktif
 
 - Tunnel Cloudflare `administrasi-guru` (id `ee374a47-d30b-4445-9cc0-f6640216dc54`),
-  ingress: `guru.merotik.web.id` → `http://localhost:3000`, sisanya 404.
-- DNS: CNAME `guru2` → `<tunnel-id>.cfargotunnel.com`, proxy ON.
+  ingress: `guru.merotik.web.id` → `http://localhost:3000`,
+  `afriza.merotik.web.id` → `http://localhost:3001` (landing page), sisanya 404.
+- DNS: CNAME `guru` → `<tunnel-id>.cfargotunnel.com` (proxied); CNAME `afriza` idem.
 - `~/.local/bin/cloudflared` (2026.12.2).
 - Unit systemd user (terpasang & enabled):
-  - `aplikasi-guru.service` - backend Rust (aktif)
+  - `aplikasi-guru.service` - Production (aktif, 127.0.0.1:3000)
+  - `aplikasi-guru-qa.service` - QA (aktif, 127.0.0.1:3002)
   - `cloudflared.service` - tunnel (aktif); salinannya ada di `deploy/cloudflared.service`
 
 Token tunnel disimpan di `~/.cloudflared/tunnel.env` (mode 600), dibaca via
@@ -53,4 +55,37 @@ curl -I https://guru.merotik.web.id/
 - App membatasi percobaan login per IP; di belakang Cloudflare semua request
   terlihat dari satu IP sehingga rate-limit berlaku global. Perbaikan: baca
   `CF-Connecting-IP` di `src/api.rs`.
-- Direct access ke `:3000` dari LAN masih terbuka (app listen `0.0.0.0`).
+- Akses langsung ke `:3000` dari LAN sudah ditutup (app listen `127.0.0.1`).
+
+## Dua lingkungan: QA (lokal) dan Production (publik)
+
+Satu repo git, dua worktree:
+
+| Lingkungan | Direktori | Branch | Port | Akses | Service |
+|---|---|---|---|---|---|
+| Production | `~/Project/Administrasi-Guru` | `main` | 3000 | publik via Cloudflare Tunnel | `aplikasi-guru` |
+| QA | `~/Project/Administrasi-Guru-qa` | `qa` | 3002 | hanya lokal (`127.0.0.1`) | `aplikasi-guru-qa` |
+
+Keduanya listen di `127.0.0.1`; hanya Production yang dipublikasikan lewat tunnel.
+QA punya database dan folder `uploads/` sendiri, jadi uji coba tidak mengganggu data production.
+
+### Alur kerja QA → Production
+
+1. Ubah kode di QA (`~/Project/Administrasi-Guru-qa`), build & restart:
+   ```bash
+   cd ~/Project/Administrasi-Guru-qa
+   cargo build --release && systemctl --user restart aplikasi-guru-qa
+   ```
+2. Uji di browser: http://127.0.0.1:3002
+3. Bila sudah OK, promosikan:
+   ```bash
+   cd ~/Project/Administrasi-Guru
+   deploy/promote.sh "feat: pesan perubahan"
+   ```
+   Script: commit QA → merge `qa` ke `main` → build release → backup DB →
+   restart `aplikasi-guru` → smoke test.
+4. Push ke GitHub: `git push origin main`
+
+Menyegarkan database QA dari Production (opsional): `deploy/qa-refresh-db.sh`.
+QA tidak bisa dibuka dari perangkat lain di LAN (bind `127.0.0.1`); untuk uji dari
+HP ubah sementara `HOST=0.0.0.0` di unit QA.
