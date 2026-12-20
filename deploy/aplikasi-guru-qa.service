@@ -6,7 +6,7 @@ After=network.target
 WorkingDirectory=/home/mero/Project/Administrasi-Guru-qa
 ExecStart=/home/mero/Project/Administrasi-Guru-qa/target/release/aplikasi-guru
 Environment=PORT=3002
-Environment=HOST=127.0.0.1
+Environment=HOST=0.0.0.0
 Restart=on-failure
 RestartSec=3
 

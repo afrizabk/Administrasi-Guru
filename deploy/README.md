@@ -64,9 +64,10 @@ Satu repo git, dua worktree:
 | Lingkungan | Direktori | Branch | Port | Akses | Service |
 |---|---|---|---|---|---|
 | Production | `~/Project/Administrasi-Guru` | `main` | 3000 | publik via Cloudflare Tunnel | `aplikasi-guru` |
-| QA | `~/Project/Administrasi-Guru-qa` | `qa` | 3002 | hanya lokal (`127.0.0.1`) | `aplikasi-guru-qa` |
+| QA | `~/Project/Administrasi-Guru-qa` | `qa` | 3002 | jaringan lokal (`http://10.10.10.26:3002`) | `aplikasi-guru-qa` |
 
-Keduanya listen di `127.0.0.1`; hanya Production yang dipublikasikan lewat tunnel.
+Production listen di `127.0.0.1` (publik lewat tunnel); QA listen di `0.0.0.0:3002`
+sehingga bisa diakses dari perangkat lain di jaringan lokal, tetapi tidak diekspos ke internet.
 QA punya database dan folder `uploads/` sendiri, jadi uji coba tidak mengganggu data production.
 
 ### Alur kerja QA → Production
@@ -87,5 +88,5 @@ QA punya database dan folder `uploads/` sendiri, jadi uji coba tidak mengganggu 
 4. Push ke GitHub: `git push origin main`
 
 Menyegarkan database QA dari Production (opsional): `deploy/qa-refresh-db.sh`.
-QA tidak bisa dibuka dari perangkat lain di LAN (bind `127.0.0.1`); untuk uji dari
-HP ubah sementara `HOST=0.0.0.0` di unit QA.
+QA dapat diakses dari perangkat lain di jaringan lokal: `http://10.10.10.26:3002`
+(tidak diekspos ke internet).
