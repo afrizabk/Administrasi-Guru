@@ -1,7 +1,22 @@
-*.ppk
-.env
-.csv
+# Build & dependensi
 target/
-backups/
+
+# Data runtime (database, unggahan foto, backup)
 data/
 uploads/
+backups/
+
+# Rahasia (jangan pernah di-commit)
+*.ppk
+.env
+aplikasi_guru_vps
+*.key
+*.pem
+
+# Backup & log
+*.csv
+db_backup_*.db
+*.log
+
+# Output graphify
+graphify-out/

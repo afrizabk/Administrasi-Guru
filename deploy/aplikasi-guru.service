@@ -1,0 +1,16 @@
+[Unit]
+Description=Administrasi Guru - backend Rust (axum + SQLite)
+After=network.target
+
+[Service]
+WorkingDirectory=/home/mero/Project/Administrasi-Guru
+ExecStart=/home/mero/Project/Administrasi-Guru/target/release/aplikasi-guru
+Environment=PORT=3000
+# Set HOST=127.0.0.1 setelah akses publik via Caddy berjalan,
+# agar app tidak bisa diakses langsung tanpa HTTPS.
+# Environment=HOST=127.0.0.1
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

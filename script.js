@@ -11,7 +11,7 @@
   // Kalau sudah login, langsung ke dashboard
   fetch("/api/me")
     .then((res) => {
-      if (res.ok) location.replace("/app");
+      if (res.ok) location.replace("/dashboard.html");
     })
     .catch(() => {});
 
@@ -111,7 +111,7 @@
 
       if (res.ok && data.ok) {
         submitBtn.textContent = "Berhasil!";
-        location.replace("/app");
+        location.replace("/dashboard.html");
         return;
       }
 

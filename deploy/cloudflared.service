@@ -1,0 +1,14 @@
+[Unit]
+Description=Cloudflare Tunnel untuk Administrasi-Guru (guru.merotik.web.id)
+After=network-online.target aplikasi-guru.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/home/mero/.cloudflared/tunnel.env
+ExecStart=/home/mero/.local/bin/cloudflared tunnel --no-autoupdate run
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

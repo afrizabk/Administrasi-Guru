@@ -4,12 +4,14 @@ Aplikasi web administrasi guru untuk sekolah: login pengguna, jurnal harian pemb
 daftar hadir, nilai siswa, foto kegiatan belajar, guru wali (penanganan siswa), budaya positif,
 dan master data siswa.
 
-Backend **Rust** (axum + SQLite lewat rusqlite), frontend HTML/CSS/JavaScript.
+Backend **Node.js murni tanpa dependensi eksternal**, database **SQLite** bawaan Node
+(`node:sqlite`), frontend HTML/CSS/JavaScript.
 
 ## Kebutuhan
 
-- **Rust toolchain** (cargo & rustc) - https://rustup.rs
+- **Node.js 22 atau lebih baru** (wajib - menggunakan modul bawaan `node:sqlite`)
 - Browser modern
+- Tidak perlu `npm install` - proyek ini tidak punya dependensi npm
 
 ## Instalasi
 
@@ -18,16 +20,13 @@ Backend **Rust** (axum + SQLite lewat rusqlite), frontend HTML/CSS/JavaScript.
 git clone https://github.com/afriza11/Administrasi-Guru.git
 cd Administrasi-Guru
 
-# 2. Build
-cargo build --release
-
-# 3. Buat akun pengguna pertama (pilih salah satu)
-cargo run --release -- seed        # akun demo: admin@example.com / Admin123
+# 2. Buat akun pengguna pertama (pilih salah satu)
+node seed.js                      # akun demo: admin@example.com / Admin123
 # atau
-cargo run --release -- user add guru@sekolah.id "Nama Guru" "KataSandi"
+node manage.js add guru@sekolah.id "Nama Guru" "KataSandi"
 
-# 4. Jalankan server
-cargo run --release               # atau: ./target/release/aplikasi-guru
+# 3. Jalankan server
+node server.js                    # atau: npm start
 ```
 
 Buka **http://localhost:3000** di browser lalu login.
@@ -44,22 +43,19 @@ Lewat variabel lingkungan (opsional):
 | `PORT` | `3000` | Port server |
 | `HOST` | semua interface | Set `127.0.0.1` bila di belakang reverse proxy (nginx/Caddy) |
 
-Contoh: `PORT=8080 HOST=127.0.0.1 ./target/release/aplikasi-guru`
+Contoh: `PORT=8080 HOST=127.0.0.1 node server.js`
 
 ## Kelola pengguna
 
 ```bash
-./target/release/aplikasi-guru user list
-./target/release/aplikasi-guru user add    <email> <nama> <password> [role]
-./target/release/aplikasi-guru user edit   <email> <namaBaru>
-./target/release/aplikasi-guru user role   <email> <roleBaru>
-./target/release/aplikasi-guru user passwd <email> <passwordBaru>
-./target/release/aplikasi-guru user delete <email>
-./target/release/aplikasi-guru user force-logout <email>
-./target/release/aplikasi-guru user show   <email>
+node manage.js list
+node manage.js add    <email> <nama> <password>
+node manage.js edit   <email> <namaBaru>
+node manage.js passwd <email> <passwordBaru>
+node manage.js delete <email>
+node manage.js force-logout <email>
+node manage.js show   <email>
 ```
-
-Role yang tersedia: `guru` dan `administrator`.
 
 ## Data & backup
 
@@ -87,7 +83,7 @@ User=www-data
 WorkingDirectory=/opt/aplikasi-guru
 Environment=PORT=3000
 Environment=HOST=127.0.0.1
-ExecStart=/opt/aplikasi-guru/target/release/aplikasi-guru
+ExecStart=/usr/bin/node server.js
 Restart=on-failure
 
 [Install]
