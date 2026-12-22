@@ -11,6 +11,7 @@ body {
   display: flex;
   flex-direction: column;
   min-height: 100vh;
+  min-height: 100dvh;
   width: 100%;
   max-width: none;
   background: var(--bg);
@@ -258,12 +259,20 @@ body {
   min-width: 200px;
 }
 .panel-search .btn-secondary { padding: 9px 14px; }
+.panel-search #btnExportJurnalPdf { margin-left: auto; }
 .panel-search #btnAddJurnal { margin-left: auto; }
-.panel-search #btnAddFoto { margin-left: auto; }
-.panel-search #btnAddPenanganan { margin-left: auto; }
-.panel-search #btnAddBudaya { margin-left: auto; }
-.panel-search #btnAddNilai { margin-left: auto; }
-.panel-search #btnAddDaftarHadir { margin-left: auto; }
+.panel-search #btnExportFotoPdf { margin-left: auto; }
+.panel-search #btnAddFoto { margin-left: 0; }
+.panel-search #btnExportPenangananPdf { margin-left: auto; }
+.panel-search #btnAddPenanganan { margin-left: 0; }
+.panel-search #btnExportBudayaPdf { margin-left: auto; }
+.panel-search #btnAddBudaya { margin-left: 0; }
+.panel-search #btnExportNilai { margin-left: auto; }
+.panel-search #btnAddNilai { margin-left: 0; }
+.panel-search #btnExportDaftarHadir { margin-left: auto; }
+.panel-search #btnAddDaftarHadir { margin-left: 0; }
+.panel-search #btnExportRekapPdf { margin-left: auto; }
+.panel-search #btnAddMapel { margin-left: auto; }
 
 .placeholder {
   border: 2px dashed var(--card-border);
@@ -384,6 +393,15 @@ body {
 .chip-eskalasi { background: #fdecec; color: #c0392b; }
 .chip-bk { background: #eef0ff; color: #3f51b5; }
 .chip-ortu { background: #f3e8ff; color: #7b1fa2; }
+.chip-muted { background: #eef0f4; color: #6b7280; }
+
+/* Pembeda baris Daftar Hadir: masuk Jurnal vs tidak masuk Jurnal */
+.data-table tbody tr.row-jurnal { background: rgba(30, 126, 52, 0.05); }
+.data-table tbody tr.row-jurnal td:first-child { box-shadow: inset 3px 0 0 #1e7e34; }
+.data-table tbody tr.row-jurnal:hover { background: rgba(30, 126, 52, 0.10); }
+.data-table tbody tr.row-no-jurnal { background: rgba(178, 106, 0, 0.06); }
+.data-table tbody tr.row-no-jurnal td:first-child { box-shadow: inset 3px 0 0 #b26a00; }
+.data-table tbody tr.row-no-jurnal:hover { background: rgba(178, 106, 0, 0.12); }
 
 /* Kartu Budaya Positif tanpa foto */
 .bp-noimg {
@@ -573,6 +591,61 @@ body {
 .modal-close:hover { background: rgba(128, 128, 128, 0.12); color: var(--text); }
 
 .modal-body { padding: 22px; display: grid; gap: 14px; }
+
+/* Elemen dengan atribut hidden tetap tersembunyi meski punya aturan display sendiri (mis. .chip) */
+[hidden] { display: none !important; }
+
+/* Form profil menempel di dalam panel, tanpa padding ganda */
+.profile-form { padding: 0; }
+
+/* Checkbox sejajar kiri dengan labelnya (mis. "Input ke Jurnal").
+   Aturan .modal-body input{width:100%} tidak boleh mengenai checkbox. */
+.check-field {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: auto;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+}
+.check-field input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+/* Chip siswa terpilih (form Guru Wali, bisa lebih dari satu siswa) */
+.siswa-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.siswa-chips:empty { display: none; }
+.siswa-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  background: rgba(91, 108, 255, 0.08);
+  border: 1px solid var(--card-border);
+  border-radius: 999px;
+}
+.siswa-chip small { color: var(--muted); }
+.siswa-chip button {
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0;
+  color: var(--muted);
+}
+.siswa-chip button:hover { color: var(--text); }
 
 .modal-body .field-row {
   display: grid;
@@ -853,4 +926,129 @@ body {
   .topnav { padding: 6px 16px; }
   .page-head { padding: 20px 20px 0; }
   .content { padding: 20px; }
+}
+
+/* ---------------- Responsive: HP ---------------- */
+@media (max-width: 640px) {
+  /* Header */
+  .topbar { padding: 10px 14px; gap: 10px; }
+  .brand { gap: 8px; }
+  .brand img { width: 32px; }
+  .brand-user .name { font-size: 14px; }
+  .brand-user .role { font-size: 10px; }
+  .topbar-actions { gap: 6px; }
+  .btn-settings { padding: 7px 10px; font-size: 12px; }
+  .btn-logout { padding: 7px 10px; font-size: 12px; }
+
+  /* Navigasi: satu baris yang bisa digeser ke samping */
+  .topnav { padding: 4px 10px; }
+  .nav {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .nav::-webkit-scrollbar { display: none; }
+  .nav > li { flex: none; }
+  .nav a,
+  .nav-parent { padding: 8px 10px; font-size: 13px; }
+  .nav .icon { width: 16px; font-size: 14px; }
+  /* Submenu Master Data tampil di dalam baris agar tidak terpotong
+     oleh area geser navigasi */
+  .nav-dropdown .submenu {
+    position: static;
+    min-width: 0;
+    padding: 2px 0 2px 8px;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+  }
+  .nav-dropdown.open .submenu { display: flex; flex-direction: column; }
+  .nav-dropdown .submenu a { padding: 7px 10px; font-size: 12px; }
+
+  /* Konten */
+  .page-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    padding: 14px 14px 0;
+  }
+  .page-head h2 { font-size: 18px; }
+  .content { padding: 14px; }
+  .panel { padding: 14px; border-radius: 12px; }
+  .panel-header { flex-wrap: wrap; }
+  .stat-grid { grid-template-columns: 1fr; gap: 12px; margin-bottom: 18px; }
+  .stat-card { padding: 16px; }
+  .stat-card .value { font-size: 24px; }
+
+  /* Kolom pencarian/filter */
+  .panel-search { padding: 8px; gap: 6px; }
+  .panel-search select { flex: 1 1 40%; min-width: 0; }
+  .panel-search input[type="search"] { flex: 1 1 100%; min-width: 0; }
+  .panel-search .btn-secondary { flex: 1 1 auto; }
+  .panel-search #btnAddJurnal,
+  .panel-search #btnExportFotoPdf,
+  .panel-search #btnAddFoto,
+  .panel-search #btnExportPenangananPdf,
+  .panel-search #btnAddPenanganan,
+  .panel-search #btnExportBudayaPdf,
+  .panel-search #btnAddBudaya,
+  .panel-search #btnAddNilai,
+  .panel-search #btnAddDaftarHadir,
+  .panel-search #btnExportRekapPdf,
+  .panel-search #btnAddMapel { margin-left: 0; }
+
+  /* Tabel: tetap bisa digeser ke samping */
+  .table-wrap {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+  .data-table { min-width: 600px; font-size: 12px; }
+  .data-table th,
+  .data-table td { padding: 9px 10px; }
+
+  /* Input 16px mencegah Safari iOS memperbesar halaman saat fokus */
+  .modal-body input,
+  .modal-body select,
+  .modal-body textarea,
+  .panel-search select,
+  .panel-search input[type="search"],
+  .nilai-siswa-row .nilai-input { font-size: 16px; }
+
+  /* Modal */
+  .modal-overlay { padding: 12px; }
+  .modal { border-radius: 12px; }
+  .modal-header { padding: 14px 16px; }
+  .modal-body { padding: 14px; }
+  .modal-close { width: 40px; height: 40px; }
+  .modal-actions { flex-wrap: wrap; }
+  .modal-actions .btn-primary,
+  .modal-actions .btn-secondary { flex: 1 1 auto; padding: 11px 14px; }
+  .modal-viewer { max-width: none; }
+  .viewer-img { max-height: 50vh; }
+  .info-item { flex-direction: column; gap: 2px; }
+  .info-label { min-width: 0; }
+
+  /* Form & target sentuh yang lebih besar */
+  .nilai-siswa-row { flex-wrap: wrap; }
+  .nilai-siswa-nama { flex: 1 1 100%; white-space: normal; }
+  .nilai-siswa-row .nilai-input { width: 100%; }
+  .absen-btn { width: 40px; height: 38px; }
+  .btn-edit,
+  .btn-delete,
+  .btn-view { padding: 8px 12px; }
+  .page-btn { min-width: 40px; padding: 9px 12px; }
+  .foto-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+  .foto-thumb { height: 120px; }
+  .autocomplete-item { white-space: normal; }
+}
+
+@media (max-width: 420px) {
+  .brand-user .role { display: none; }
+  .modal-body .field-row,
+  .modal-body .field-row.three,
+  .modal-body .field-row.four { grid-template-columns: 1fr; }
+  .topbar-actions .btn-settings { padding: 7px 8px; }
 }

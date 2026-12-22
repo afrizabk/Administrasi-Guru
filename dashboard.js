@@ -57,6 +57,7 @@
     "master-data-siswa": "Master Data Siswa",
     "master-data-mapel": "Master Data Mata Pelajaran",
     "pengaturan": "Pengaturan",
+    "profil": "Profil",
   };
 
   function navigate() {
@@ -88,10 +89,375 @@
       settingsBtn.classList.toggle("active", page === "pengaturan");
     }
 
+    // Tandai tombol Profil di kanan atas saat halaman itu aktif
+    const profileBtn = document.getElementById("profileBtn");
+    if (profileBtn) {
+      profileBtn.classList.toggle("active", page === "profil");
+    }
+
     document.getElementById("pageTitle").textContent = PAGES[page];
   }
 
   window.addEventListener("hashchange", navigate);
+
+  // ============================================================
+  // Export PDF bersama: kop surat, judul, tanda tangan, nomor halaman
+  // ============================================================
+  const BULAN_ID = ["Januari", "Februari", "Maret", "April", "Mei", "Juni",
+    "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+
+  function fetchDataUrl(url) {
+    return fetch(url)
+      .then((res) => {
+        if (!res.ok) throw new Error("Gagal memuat berkas");
+        return res.blob();
+      })
+      .then((blob) => new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(fr.result);
+        fr.onerror = () => reject(new Error("Gagal membaca berkas"));
+        fr.readAsDataURL(blob);
+      }));
+  }
+
+  function loadImage(src) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("Gagal memuat gambar"));
+      img.src = src;
+    });
+  }
+
+  // Gambar apa pun -> JPEG (latar putih), aman untuk jsPDF
+  function imageToJpeg(img, maxW, quality) {
+    const scale = Math.min(1, maxW / img.width);
+    const w = Math.max(1, Math.round(img.width * scale));
+    const h = Math.max(1, Math.round(img.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    return { data: canvas.toDataURL("image/jpeg", quality), w: img.width, h: img.height };
+  }
+
+  function tanggalPanjang(s) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || ""));
+    if (!m) return String(s || "-");
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    const hari = d.toLocaleDateString("id-ID", { weekday: "long" });
+    return `${hari}, ${Number(m[3])} ${BULAN_ID[Number(m[2]) - 1]} ${m[1]}`;
+  }
+
+  // Batasi teks ke sejumlah baris agar kolom/kartu tetap ringkas
+  function clampLines(d, text, maxW, maxLines) {
+    const lines = d.splitTextToSize(String(text), maxW);
+    if (lines.length <= maxLines) return lines;
+    const out = lines.slice(0, maxLines);
+    out[maxLines - 1] = out[maxLines - 1].replace(/\s+\S*$/, "") + "…";
+    return out;
+  }
+
+  let logoPdfCache = null;
+  async function ambilLogo() {
+    if (logoPdfCache) return logoPdfCache;
+    try {
+      logoPdfCache = imageToJpeg(await loadImage(await fetchDataUrl("assets/logo-simp.png")), 400, 0.92);
+    } catch {
+      logoPdfCache = null;
+    }
+    return logoPdfCache;
+  }
+
+  // Profil wajib lengkap sebelum mencetak dokumen resmi
+  async function ambilProfilPdf() {
+    let profil = null;
+    try {
+      const res = await fetch("/api/profile");
+      if (res.status === 401) { location.replace("/"); return null; }
+      profil = (await res.json()).data;
+    } catch { /* ditangani di bawah */ }
+    if (!profil || !profil.sekolah || !profil.nama_guru || !profil.nip ||
+        !profil.nama_kepsek || !profil.nip_kepsek) {
+      alert("Lengkapi Profil terlebih dahulu (menu Profil): sekolah, nama guru, NIP, nama dan NIP kepala sekolah.");
+      location.hash = "#/profil";
+      return null;
+    }
+    return profil;
+  }
+
+  function periodeDariFilter(monthSel, yearSel) {
+    const m = monthSel ? monthSel.value : "";
+    const y = yearSel ? yearSel.value : "";
+    if (m && y) return `${BULAN_ID[Number(m) - 1]} ${y}`;
+    if (m) return BULAN_ID[Number(m) - 1];
+    if (y) return `Tahun ${y}`;
+    return "";
+  }
+
+  // Kop surat resmi untuk dokumen A4 landscape
+  function pdfKop(doc, profil, logo) {
+    const PW = 297, M = 12, CW = PW - 2 * M;
+    if (logo) {
+      const lh = 16;
+      const lw = lh * logo.h / logo.w;
+      doc.addImage(logo.data, "JPEG", M, 8, lw, lh);
+    }
+    doc.setTextColor(0);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(10.5);
+    doc.text("PEMERINTAH PROVINSI KALIMANTAN SELATAN", PW / 2, 11, { align: "center" });
+    doc.text("DINAS PENDIDIKAN DAN KEBUDAYAAN", PW / 2, 15.8, { align: "center" });
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(12);
+    doc.text(String(profil.sekolah).toUpperCase(), PW / 2, 21.2, { align: "center" });
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.5);
+    doc.setTextColor(60);
+    doc.splitTextToSize(String(profil.alamat || ""), CW - 80)
+      .slice(0, 2)
+      .forEach((ln, i) => doc.text(ln, PW / 2, 25.6 + i * 3.6, { align: "center" }));
+    doc.setTextColor(0);
+    doc.setDrawColor(0);
+    doc.setLineWidth(0.7);
+    doc.line(M, 33, PW - M, 33);
+    doc.setLineWidth(0.25);
+    doc.line(M, 34.1, PW - M, 34.1);
+  }
+
+  function pdfJudul(doc, judul, periode, y) {
+    doc.setTextColor(0);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(12);
+    doc.text(String(judul), 148.5, y, { align: "center" });
+    y += 5.5;
+    if (periode) {
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9);
+      doc.text(String(periode), 148.5, y, { align: "center" });
+      y += 4.5;
+    }
+    return y + 2;
+  }
+
+  function pdfTandaTangan(doc, profil, sy) {
+    const PW = 297, M = 12, CW = PW - 2 * M;
+    const tglCetak = new Date().toLocaleDateString("id-ID", {
+      day: "numeric", month: "long", year: "numeric",
+    });
+    const leftX = M + 4, rightX = PW - M - 4;
+    doc.setTextColor(0);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9.5);
+    doc.text("Mengetahui,", leftX, sy);
+    doc.text(`Banjarmasin, ${tglCetak}`, rightX, sy, { align: "right" });
+    sy += 4.8;
+    doc.text("Kepala Sekolah", leftX, sy);
+    doc.text("Guru Pengajar", rightX, sy, { align: "right" });
+    sy += 13;
+
+    doc.setFont("helvetica", "bold");
+    const maxW = CW / 2 - 10;
+    const kepsekLines = doc.splitTextToSize(String(profil.nama_kepsek), maxW);
+    const guruLines = doc.splitTextToSize(String(profil.nama_guru), maxW);
+    const nLines = Math.max(kepsekLines.length, guruLines.length);
+    for (let i = 0; i < nLines; i++) {
+      if (kepsekLines[i]) doc.text(kepsekLines[i], leftX, sy + i * 4.2);
+      if (guruLines[i]) doc.text(guruLines[i], rightX, sy + i * 4.2, { align: "right" });
+    }
+    sy += (nLines - 1) * 4.2 + 4.4;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9.5);
+    doc.text(`NIP. ${profil.nip_kepsek}`, leftX, sy);
+    doc.text(`NIP. ${profil.nip}`, rightX, sy, { align: "right" });
+  }
+
+  function pdfNomorHalaman(doc) {
+    const total = doc.getNumberOfPages();
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    doc.setTextColor(120);
+    for (let i = 1; i <= total; i++) {
+      doc.setPage(i);
+      doc.text(`Halaman ${i} dari ${total}`, 285, 204, { align: "right" });
+    }
+  }
+
+  function stampHariIni() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  // Tabel data multi-halaman dengan kop, header berulang, dan tanda tangan
+  async function exportPdfTabel({ judul, filePrefix, periode, kolom, baris }) {
+    const JsPDF = window.jspdf && window.jspdf.jsPDF;
+    if (!JsPDF) { alert("Library PDF belum termuat. Muat ulang halaman."); return; }
+    if (!baris || !baris.length) { alert("Tidak ada data untuk diexport."); return; }
+    const profil = await ambilProfilPdf();
+    if (!profil) return;
+
+    const doc = new JsPDF({ unit: "mm", format: "a4", orientation: "landscape" });
+    const PW = 297, PH = 210, M = 12, CW = PW - 2 * M;
+
+    pdfKop(doc, profil, await ambilLogo());
+    let y = pdfJudul(doc, judul, periode, 40);
+
+    // Lebar kolom proporsional terhadap bobot
+    const gap = 1.4;
+    const totalW = kolom.reduce((s, k) => s + (k.weight || 1), 0);
+    const widths = kolom.map((k) => (CW - gap * (kolom.length - 1)) * (k.weight || 1) / totalW);
+
+    function drawHeader() {
+      doc.setFillColor(238, 240, 255);
+      doc.rect(M, y - 3.2, CW, 5.6, "F");
+      doc.setTextColor(40);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(6.8);
+      let x = M;
+      kolom.forEach((k, i) => {
+        const tx = k.align === "center" ? x + widths[i] / 2
+          : k.align === "right" ? x + widths[i] - 1 : x + 1;
+        doc.text(String(k.label), tx, y, { align: k.align || "left" });
+        x += widths[i] + gap;
+      });
+      y += 3.8;
+    }
+    drawHeader();
+
+    const barisHalaman = (row) => {
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(6.6);
+      const cells = kolom.map((k, i) =>
+        doc.splitTextToSize(String(row[k.key] ?? ""), widths[i] - 2));
+      return { cells, lines: Math.max(1, ...cells.map((c) => c.length)) };
+    };
+
+    baris.forEach((row, idx) => {
+      const { cells, lines } = barisHalaman(row);
+      const rowH = lines * 2.9 + 1.7;
+      if (y + rowH > PH - 18) {
+        doc.addPage();
+        y = 22;
+        drawHeader();
+      }
+      if (idx % 2 === 0) {
+        doc.setFillColor(250, 250, 253);
+        doc.rect(M, y - 2.8, CW, rowH, "F");
+      }
+      let x = M;
+      cells.forEach((linesArr, i) => {
+        const k = kolom[i];
+        doc.setTextColor(30);
+        doc.setFont("helvetica", k.bold ? "bold" : "normal");
+        doc.setFontSize(6.6);
+        linesArr.forEach((ln, li) => {
+          const tx = k.align === "center" ? x + widths[i] / 2
+            : k.align === "right" ? x + widths[i] - 1 : x + 1;
+          doc.text(ln, tx, y + li * 2.9, { align: k.align || "left" });
+        });
+        x += widths[i] + gap;
+      });
+      doc.setDrawColor(228);
+      doc.setLineWidth(0.1);
+      doc.line(M, y + (lines - 1) * 2.9 + 1.2, PW - M, y + (lines - 1) * 2.9 + 1.2);
+      y += rowH;
+    });
+
+    let sy = y + 8;
+    if (sy + 34 > PH - 6) { doc.addPage(); sy = 24; }
+    pdfTandaTangan(doc, profil, sy);
+    pdfNomorHalaman(doc);
+    doc.save(`${filePrefix}_${stampHariIni()}.pdf`);
+  }
+
+  // Kartu berfoto (4 per halaman) untuk halaman yang punya gambar
+  async function exportPdfKartu({ judul, filePrefix, periode, entri }) {
+    const JsPDF = window.jspdf && window.jspdf.jsPDF;
+    if (!JsPDF) { alert("Library PDF belum termuat. Muat ulang halaman."); return; }
+    if (!entri || !entri.length) { alert("Tidak ada data untuk diexport."); return; }
+    const profil = await ambilProfilPdf();
+    if (!profil) return;
+
+    const data = await Promise.all(entri.map(async (e) => {
+      let img = null;
+      if (e.foto) {
+        try { img = await loadImage(await fetchDataUrl(e.foto)); } catch { img = null; }
+      }
+      return { e, img };
+    }));
+
+    const doc = new JsPDF({ unit: "mm", format: "a4", orientation: "landscape" });
+    const PW = 297, PH = 210, M = 12, CW = PW - 2 * M;
+
+    pdfKop(doc, profil, await ambilLogo());
+    let y = pdfJudul(doc, judul, periode, 40);
+
+    const PER_PAGE = 4;
+    const cardW = (CW - 6) / 2;
+    const cardH = 52;
+    const rowGap = 5;
+    const TEXT_H = 18;
+    let slot = 0;
+    let rowY = y;
+
+    data.forEach(({ e, img }) => {
+      if (slot === PER_PAGE) {
+        doc.addPage();
+        slot = 0;
+        rowY = 20;
+      }
+      const col = slot % 2;
+      const row = Math.floor(slot / 2);
+      const x = M + col * (cardW + 6);
+      const top = rowY + row * (cardH + rowGap);
+
+      doc.setTextColor(0);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8);
+      clampLines(doc, e.judul, cardW, 2)
+        .forEach((ln, i) => doc.text(ln, x, top + 3.5 + i * 3.8));
+
+      if (e.meta) {
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(6.8);
+        doc.setTextColor(90);
+        clampLines(doc, e.meta, cardW, 1)
+          .forEach((ln, i) => doc.text(ln, x, top + 9.2 + i * 3));
+      }
+
+      if (e.isi) {
+        doc.setFont("helvetica", "italic");
+        doc.setFontSize(6.8);
+        doc.setTextColor(60);
+        clampLines(doc, e.isi, cardW, 2)
+          .forEach((ln, i) => doc.text(ln, x, top + 12.6 + i * 3.1));
+      }
+
+      if (img) {
+        const py = top + TEXT_H;
+        const maxH = cardH - TEXT_H - 1;
+        const s = Math.min(cardW / img.width, maxH / img.height);
+        const fw = img.width * s;
+        const fh = img.height * s;
+        const jp = imageToJpeg(img, 1100, 0.85);
+        const ix = x + (cardW - fw) / 2;
+        doc.addImage(jp.data, "JPEG", ix, py, fw, fh);
+        doc.setDrawColor(190);
+        doc.setLineWidth(0.2);
+        doc.rect(ix, py, fw, fh);
+      }
+      slot++;
+    });
+
+    let sy = rowY + Math.ceil(slot / 2) * (cardH + rowGap) + 2;
+    if (sy + 34 > PH - 6) { doc.addPage(); sy = 24; }
+    pdfTandaTangan(doc, profil, sy);
+    pdfNomorHalaman(doc);
+    doc.save(`${filePrefix}_${stampHariIni()}.pdf`);
+  }
 
   // ---------- Master Data Mapel: dropdown Mapel & Materi ----------
   // Cache daftar mapel+materi agar tidak request berulang. Set null untuk memuat ulang.
@@ -121,6 +487,15 @@
     select.innerHTML = `<option value="">${placeholder || "— Pilih Materi —"}</option>` +
       list.map((x) => `<option value="${escapeAttr(x.nama)}">${escapeAttr(x.nama)}</option>`).join("");
     if (selected && list.some((x) => x.nama === selected)) select.value = selected;
+  }
+
+  // Validasi: mapel/materi harus berasal dari master data.
+  function mapelAda(nama) {
+    return (mapelMasterCache || []).some((m) => m.nama === nama);
+  }
+  function materiAda(mapelNama, nama) {
+    const m = (mapelMasterCache || []).find((x) => x.nama === mapelNama);
+    return !!(m && (m.materi || []).some((x) => x.nama === nama));
   }
 
   // ---------- Paging bersama (maks 50 baris per halaman) ----------
@@ -554,8 +929,6 @@
     const yearSel = document.getElementById("rekapYear");
     const kelasSel = document.getElementById("rekapKelas");
     const angkatanSel = document.getElementById("rekapAngkatan");
-    const filterReset = document.getElementById("rekapFilterReset");
-    const exportBtn = document.getElementById("btnExportRekap");
     const pager = createPager("rekapPagination", renderRows);
 
     if (!tbody) return;
@@ -713,71 +1086,50 @@
       });
     }
 
-    function exportExcel() {
-      if (typeof ExcelJS === "undefined") { alert("Library export (ExcelJS) belum termuat."); return; }
+    // Export PDF Rekap Siswa
+    const pdfBtn = document.getElementById("btnExportRekapPdf");
+    async function exportRekapPdf() {
       const list = computeRows();
-      if (!list.length) { alert("Tidak ada data untuk diexport."); return; }
-      const wb = new ExcelJS.Workbook();
-      const ws = wb.addWorksheet("Rekap Siswa");
-      ws.columns = [
-        { header: "NIS", key: "nis", width: 14 },
-        { header: "Nama Siswa", key: "nama", width: 30 },
-        { header: "Jenis Kelamin", key: "jk", width: 8 },
-        { header: "M1", key: "m1", width: 6 },
-        { header: "M2", key: "m2", width: 6 },
-        { header: "M3", key: "m3", width: 6 },
-        { header: "M4", key: "m4", width: 6 },
-        { header: "M5", key: "m5", width: 6 },
-        { header: "H", key: "H", width: 6 },
-        { header: "I", key: "I", width: 6 },
-        { header: "S", key: "S", width: 6 },
-        { header: "A", key: "A", width: 6 },
-        { header: "%", key: "pct", width: 8 },
-        { header: "Status", key: "status", width: 14 },
-      ];
-      list.forEach((r) => ws.addRow({
-        nis: r.nis || "",
-        nama: r.nama,
-        jk: r.jk || "",
-        m1: r.m[0], m2: r.m[1], m3: r.m[2], m4: r.m[3], m5: r.m[4],
-        H: r.H, I: r.I, S: r.S, A: r.A,
-        pct: Number(r.pct.toFixed(1)),
-        status: r.status.label,
-      }));
-      ws.getRow(1).font = { bold: true };
-
-      const d = new Date();
-      const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-      wb.xlsx.writeBuffer()
-        .then((buf) => {
-          const blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement("a");
-          a.href = url;
-          a.download = `rekap_siswa_${stamp}.xlsx`;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          URL.revokeObjectURL(url);
-        })
-        .catch(() => alert("Gagal mengexport."));
+      await exportPdfTabel({
+        judul: "REKAP KEHADIRAN SISWA",
+        filePrefix: "rekap_siswa",
+        periode: periodeDariFilter(
+          document.getElementById("rekapMonth"),
+          document.getElementById("rekapYear")
+        ),
+        kolom: [
+          { label: "NIS", key: "nis", weight: 6 },
+          { label: "Nama Siswa", key: "nama", weight: 16 },
+          { label: "JK", key: "jk", weight: 3, align: "center" },
+          { label: "M1", key: "m1", weight: 3, align: "center" },
+          { label: "M2", key: "m2", weight: 3, align: "center" },
+          { label: "M3", key: "m3", weight: 3, align: "center" },
+          { label: "M4", key: "m4", weight: 3, align: "center" },
+          { label: "M5", key: "m5", weight: 3, align: "center" },
+          { label: "H", key: "H", weight: 3, align: "center" },
+          { label: "I", key: "I", weight: 3, align: "center" },
+          { label: "S", key: "S", weight: 3, align: "center" },
+          { label: "A", key: "A", weight: 3, align: "center" },
+          { label: "%", key: "pct", weight: 4, align: "center" },
+          { label: "Status", key: "status", weight: 8 },
+        ],
+        baris: list.map((r) => ({
+          nis: r.nis || "",
+          nama: r.nama,
+          jk: r.jk || "",
+          m1: r.m[0], m2: r.m[1], m3: r.m[2], m4: r.m[3], m5: r.m[4],
+          H: r.H, I: r.I, S: r.S, A: r.A,
+          pct: Number(r.pct.toFixed(1)),
+          status: r.status.label,
+        })),
+      });
     }
+    if (pdfBtn) pdfBtn.addEventListener("click", exportRekapPdf);
 
     if (monthSel) monthSel.addEventListener("change", () => { pager.reset(); renderRows(); });
     if (yearSel) yearSel.addEventListener("change", () => { pager.reset(); renderRows(); });
     if (kelasSel) kelasSel.addEventListener("change", () => { pager.reset(); renderRows(); });
     if (angkatanSel) angkatanSel.addEventListener("change", () => { pager.reset(); renderRows(); });
-    if (filterReset) {
-      filterReset.addEventListener("click", () => {
-        if (monthSel) monthSel.value = "";
-        if (yearSel) yearSel.value = "";
-        if (kelasSel) kelasSel.value = "";
-        if (angkatanSel) angkatanSel.value = "";
-        pager.reset();
-        renderRows();
-      });
-    }
-    if (exportBtn) exportBtn.addEventListener("click", exportExcel);
     // Ikut menyegarkan saat data kehadiran berubah dari halaman lain
     document.addEventListener("jurnal:reload", loadData);
     document.addEventListener("daftarhadir:reload", loadData);
@@ -1343,9 +1695,8 @@
   }
 
   function initFotoKBM() {
-    const modal = document.getElementById("fotoModal");
+    const formWrap = document.getElementById("fotoFormWrap");
     const openBtn = document.getElementById("btnAddFoto");
-    const closeBtn = document.getElementById("fotoModalClose");
     const cancelBtn = document.getElementById("fotoCancel");
     const form = document.getElementById("fotoForm");
     const formError = document.getElementById("fotoFormError");
@@ -1364,7 +1715,7 @@
     const mapelSelect = document.getElementById("f_mapel");
     const materiSelect = document.getElementById("f_materi");
 
-    if (!modal || !openBtn || !grid) return;
+    if (!formWrap || !openBtn || !grid) return;
 
     let editingId = null;      // null = tambah baru; angka = edit info foto
     let fotoRows = [];
@@ -1386,8 +1737,6 @@
     // ---------- Filter bulan & tahun ----------
     const monthSel = document.getElementById("fotoMonth");
     const yearSel = document.getElementById("fotoYear");
-    const filterReset = document.getElementById("fotoFilterReset");
-    const exportBtn = document.getElementById("btnExportFoto");
 
     function getFilteredFotos() {
       const month = monthSel ? monthSel.value : "";
@@ -1414,20 +1763,6 @@
     function applyFilter() { renderFotos(); }
     if (monthSel) monthSel.addEventListener("change", () => { pager.reset(); applyFilter(); });
     if (yearSel) yearSel.addEventListener("change", () => { pager.reset(); applyFilter(); });
-    if (filterReset) {
-      filterReset.addEventListener("click", function () {
-        if (monthSel) monthSel.value = "";
-        if (yearSel) yearSel.value = "";
-        pager.reset();
-        applyFilter();
-      });
-    }
-
-    // ---------- Export Excel dengan foto ter-embed (.xlsx / ExcelJS) ----------
-    // Catatan: pendekatan lama (.xls HTML berisi <img src="data:...">) tidak
-    // menampilkan foto di Excel karena Excel tidak merender data URI base64.
-    // SheetJS Community Edition juga TIDAK punya API addImage (fitur berbayar),
-    // jadi kita pakai ExcelJS agar gambar tersimpan sebagai objek gambar asli.
 
     // Ambil gambar sebagai dataURL (fetch menyertakan cookie sesi)
     function toDataUrl(url) {
@@ -1447,103 +1782,286 @@
         );
     }
 
-    // Ekstensi gambar dari data URI (mis. "data:image/png;base64,..." -> "png")
-    function imageExtFromDataUrl(dataUrl) {
-      const m = /^data:image\/([a-zA-Z0-9.+-]+)/.exec(dataUrl || "");
-      if (!m) return "jpeg";
-      const t = m[1].toLowerCase();
-      if (t.includes("png")) return "png";
-      if (t.includes("gif")) return "gif";
-      if (t.includes("bmp")) return "bmp";
-      if (t.includes("svg")) return "svg";
-      return "jpeg"; // jpeg/jpg/webp -> turunkan ke jpeg (ExcelJS tidak dukung webp)
+    // ---------- Export PDF dokumentasi Foto KBM ----------
+    // Mengikuti template "Dokumentasi Foto KBM": kop surat pemerintah + sekolah,
+    // judul, periode, daftar foto, lalu blok tanda tangan dengan tanggal cetak.
+    const pdfBtn = document.getElementById("btnExportFotoPdf");
+    const BULAN_ID = ["Januari", "Februari", "Maret", "April", "Mei", "Juni",
+      "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+
+    function loadImage(src) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error("Gagal memuat gambar"));
+        img.src = src;
+      });
     }
 
-    async function exportFotos() {
-      if (typeof ExcelJS === "undefined") {
-        alert("Library export (ExcelJS) belum termuat. Muat ulang halaman.");
+    // Gambar apa pun -> JPEG (latar putih), aman untuk jsPDF
+    function imageToJpeg(img, maxW, quality) {
+      const scale = Math.min(1, maxW / img.width);
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      return { data: canvas.toDataURL("image/jpeg", quality), w: img.width, h: img.height };
+    }
+
+    function tanggalPanjang(s) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || ""));
+      if (!m) return String(s || "-");
+      const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+      const hari = d.toLocaleDateString("id-ID", { weekday: "long" });
+      return `${hari}, ${Number(m[3])} ${BULAN_ID[Number(m[2]) - 1]} ${m[1]}`;
+    }
+
+    async function exportFotosPdf() {
+      const JsPDF = window.jspdf && window.jspdf.jsPDF;
+      if (!JsPDF) {
+        alert("Library PDF belum termuat. Muat ulang halaman.");
         return;
       }
-      const rows = getFilteredFotos();
-      if (!rows.length) { alert("Tidak ada data foto untuk diexport."); return; }
+      const rows = getFilteredFotos()
+        .slice()
+        .sort((a, b) => String(a.tanggal || "").localeCompare(String(b.tanggal || "")));
+      if (!rows.length) {
+        alert("Tidak ada data foto untuk diexport.");
+        return;
+      }
 
-      const imgs = await Promise.all(rows.map((r) => toDataUrl(fotoUrl(r)).catch(() => "")));
+      // Data pendukung diambil dari profil pengguna
+      let profil = null;
+      try {
+        const res = await fetch("/api/profile");
+        if (res.status === 401) { location.replace("/"); return; }
+        const data = await res.json();
+        profil = data.data;
+      } catch { /* ditangani di bawah */ }
+      if (!profil || !profil.sekolah || !profil.nama_guru || !profil.nip ||
+          !profil.nama_kepsek || !profil.nip_kepsek) {
+        alert("Lengkapi Profil terlebih dahulu (menu Profil): sekolah, nama guru, NIP, nama dan NIP kepala sekolah.");
+        location.hash = "#/profil";
+        return;
+      }
 
-      const wb = new ExcelJS.Workbook();
-      const ws = wb.addWorksheet("Foto KBM");
+      const labelAsli = pdfBtn ? pdfBtn.textContent : "";
+      if (pdfBtn) { pdfBtn.disabled = true; pdfBtn.textContent = "Menyiapkan PDF..."; }
+      try {
+        // Muat foto lebih dulu agar tata letak bisa dihitung
+        const fotoData = await Promise.all(rows.map(async (r) => {
+          try {
+            return { r, img: await loadImage(await toDataUrl(fotoUrl(r))) };
+          } catch {
+            return { r, img: null };
+          }
+        }));
 
-      // Lebar kolom
-      ws.columns = [
-        { width: 5 },   // No
-        { width: 16 },  // Foto
-        { width: 14 },  // Tanggal
-        { width: 12 },  // Kelas
-        { width: 14 },  // Tahun Angkatan
-        { width: 28 },  // Mata Pelajaran
-        { width: 24 },  // Materi
-        { width: 32 },  // Kegiatan
-        { width: 40 },  // Keterangan
-      ];
+        // A4 landscape agar konten bisa disusun dua kolom
+        const doc = new JsPDF({ unit: "mm", format: "a4", orientation: "landscape" });
+        const PW = 297, PH = 210, M = 12, CW = PW - 2 * M;
+        let y = 8;
 
-      // Header
-      ws.addRow(["No", "Foto", "Tanggal", "Kelas", "Tahun Angkatan", "Mata Pelajaran", "Materi", "Kegiatan", "Keterangan"]);
-
-      // Data (kolom "Foto" dibiarkan kosong, diisi lewat ws.addImage)
-      rows.forEach((r, i) => {
-        ws.addRow([
-          i + 1,
-          "",
-          formatTanggal(r.tanggal),
-          r.kelas || "",
-          r.angkatan || "",
-          r.mapel || "",
-          r.materi || "",
-          r.kegiatan || "",
-          r.keterangan || "",
-        ]);
-      });
-
-      // Tinggi baris header & data agar foto (120 px) tidak tertutup
-      ws.getRow(1).height = 22;
-      for (let i = 2; i <= rows.length + 1; i++) ws.getRow(i).height = 90;
-
-      // Tempel foto ke kolom B (indeks 1) pada tiap baris data
-      imgs.forEach((b64, i) => {
-        if (!b64) return;
+        // ---- Kop surat ----
+        let logo = null;
         try {
-          const id = wb.addImage({ base64: b64, extension: imageExtFromDataUrl(b64) });
-          ws.addImage(id, {
-            tl: { col: 1, row: i + 1 },  // kolom B, baris data ke-(i+1)
-            ext: { width: 160, height: 120 },
-          });
-        } catch (err) {
-          console.error("Gagal menyisipkan foto baris ke-" + (i + 1), err);
+          logo = imageToJpeg(await loadImage(await toDataUrl("assets/logo-simp.png")), 400, 0.92);
+        } catch { /* logo opsional */ }
+        if (logo) {
+          const lh = 16;
+          const lw = lh * logo.h / logo.w;
+          doc.addImage(logo.data, "JPEG", M, 8, lw, lh);
         }
-      });
+        doc.setTextColor(0);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(10.5);
+        doc.text("PEMERINTAH PROVINSI KALIMANTAN SELATAN", PW / 2, 11, { align: "center" });
+        doc.text("DINAS PENDIDIKAN DAN KEBUDAYAAN", PW / 2, 15.8, { align: "center" });
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(12);
+        doc.text(String(profil.sekolah).toUpperCase(), PW / 2, 21.2, { align: "center" });
+        // Alamat sekolah di bawah nama sekolah (dari profil)
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(8.5);
+        doc.setTextColor(60);
+        doc.splitTextToSize(String(profil.alamat || ""), CW - 80)
+          .slice(0, 2)
+          .forEach((ln, i) => doc.text(ln, PW / 2, 25.6 + i * 3.6, { align: "center" }));
+        doc.setTextColor(0);
+        doc.setDrawColor(0);
+        doc.setLineWidth(0.7);
+        doc.line(M, 33, PW - M, 33);
+        doc.setLineWidth(0.25);
+        doc.line(M, 34.1, PW - M, 34.1);
 
-      const d = new Date();
-      const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        // ---- Judul & periode ----
+        y = 40;
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(12);
+        doc.text("DOKUMENTASI FOTO KBM", PW / 2, y, { align: "center" });
+        y += 5.5;
 
-      // Tulis buffer lalu unduh sebagai .xlsx
-      const buf = await wb.xlsx.writeBuffer();
-      const blob = new Blob([buf], {
-        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `foto_kbm_${stamp}.xlsx`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+        const months = [...new Set(rows
+          .map((r) => (/^(\d{4})-(\d{2})/.exec(String(r.tanggal || "")) || []).slice(1).join("-"))
+          .filter(Boolean))].sort();
+        let periode = "";
+        if (months.length === 1) {
+          const [py, pm] = months[0].split("-");
+          periode = `${BULAN_ID[Number(pm) - 1]} ${py}`;
+        } else if (months.length > 1) {
+          const [y1, m1] = months[0].split("-");
+          const [y2, m2] = months[months.length - 1].split("-");
+          periode = `${BULAN_ID[Number(m1) - 1]} ${y1} – ${BULAN_ID[Number(m2) - 1]} ${y2}`;
+        }
+        if (periode) {
+          doc.setFont("helvetica", "normal");
+          doc.setFontSize(9);
+          doc.text(periode, PW / 2, y, { align: "center" });
+          y += 4.5;
+        }
+        y += 2;
+
+        // Batasi teks ke sejumlah baris agar kartu tetap ringkas
+        function clampLines(d, text, maxW, maxLines) {
+          const lines = d.splitTextToSize(String(text), maxW);
+          if (lines.length <= maxLines) return lines;
+          const out = lines.slice(0, maxLines);
+          out[maxLines - 1] = out[maxLines - 1].replace(/\s+\S*$/, "") + "…";
+          return out;
+        }
+
+        // ---- Daftar foto: 2 kolom x 2 baris = 4 entri per halaman ----
+        // Foto dibuat sebesar mungkin: teks berada di area tetap di atas
+        // sehingga semua foto dalam satu baris sejajar rapi.
+        const PER_PAGE = 4;
+        const cardW = (CW - 6) / 2;
+        const cardH = 52;
+        const rowGap = 5;
+        const TEXT_H = 16.5; // area teks tetap di tiap kartu
+        let slot = 0;
+        let rowY = y; // posisi baris pertama grid di halaman aktif
+
+        fotoData.forEach(({ r, img }) => {
+          if (slot === PER_PAGE) {
+            doc.addPage();
+            slot = 0;
+            rowY = 20;
+          }
+          const col = slot % 2;
+          const row = Math.floor(slot / 2);
+          const x = M + col * (cardW + 6);
+          const top = rowY + row * (cardH + rowGap);
+
+          doc.setTextColor(0);
+          doc.setFont("helvetica", "bold");
+          doc.setFontSize(8);
+          const judul = tanggalPanjang(r.tanggal) + (r.kegiatan ? " — " + r.kegiatan : "");
+          clampLines(doc, judul, cardW, 2)
+            .forEach((ln, i) => doc.text(ln, x, top + 3.5 + i * 3.8));
+
+          const meta = [
+            r.kelas ? `Kelas ${r.kelas}` : "",
+            r.angkatan ? `Angkatan ${r.angkatan}` : "",
+            r.mapel ? `Mapel ${r.mapel}` : "",
+            r.materi ? `Materi ${r.materi}` : "",
+          ].filter(Boolean).join(" · ");
+          if (meta) {
+            doc.setFont("helvetica", "normal");
+            doc.setFontSize(6.8);
+            doc.setTextColor(90);
+            clampLines(doc, meta, cardW, 1)
+              .forEach((ln, i) => doc.text(ln, x, top + 9.2 + i * 3));
+          }
+
+          if (r.keterangan) {
+            doc.setFont("helvetica", "italic");
+            doc.setFontSize(6.8);
+            doc.setTextColor(60);
+            clampLines(doc, r.keterangan, cardW, 2)
+              .forEach((ln, i) => doc.text(ln, x, top + 12.6 + i * 3.1));
+          }
+
+          if (img) {
+            const py = top + TEXT_H;
+            const maxH = cardH - TEXT_H - 1;
+            const s = Math.min(cardW / img.width, maxH / img.height);
+            const fw = img.width * s;
+            const fh = img.height * s;
+            const jp = imageToJpeg(img, 1100, 0.85);
+            const ix = x + (cardW - fw) / 2;
+            doc.addImage(jp.data, "JPEG", ix, py, fw, fh);
+            doc.setDrawColor(190);
+            doc.setLineWidth(0.2);
+            doc.rect(ix, py, fw, fh);
+          }
+          slot++;
+        });
+
+        // ---- Tanda tangan ----
+        let sy = rowY + Math.ceil(slot / 2) * (cardH + rowGap) + 2;
+        if (sy + 34 > PH - 6) { doc.addPage(); sy = 20; }
+        const tglCetak = new Date().toLocaleDateString("id-ID", {
+          day: "numeric", month: "long", year: "numeric",
+        });
+        const leftX = M + 4, rightX = PW - M - 4;
+        doc.setTextColor(0);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(9.5);
+        doc.text("Mengetahui,", leftX, sy);
+        doc.text(`Banjarmasin, ${tglCetak}`, rightX, sy, { align: "right" });
+        sy += 4.8;
+        doc.text("Kepala Sekolah", leftX, sy);
+        doc.text("Guru Pengajar", rightX, sy, { align: "right" });
+        sy += 13;
+
+        doc.setFont("helvetica", "bold");
+        const maxW = CW / 2 - 10;
+        const kepsekLines = doc.splitTextToSize(String(profil.nama_kepsek), maxW);
+        const guruLines = doc.splitTextToSize(String(profil.nama_guru), maxW);
+        const nLines = Math.max(kepsekLines.length, guruLines.length);
+        for (let i = 0; i < nLines; i++) {
+          if (kepsekLines[i]) doc.text(kepsekLines[i], leftX, sy + i * 4.2);
+          if (guruLines[i]) doc.text(guruLines[i], rightX, sy + i * 4.2, { align: "right" });
+        }
+        sy += (nLines - 1) * 4.2 + 4.4;
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(9.5);
+        doc.text(`NIP. ${profil.nip_kepsek}`, leftX, sy);
+        doc.text(`NIP. ${profil.nip}`, rightX, sy, { align: "right" });
+
+        // ---- Nomor halaman ----
+        const total = doc.getNumberOfPages();
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(9);
+        doc.setTextColor(120);
+        for (let i = 1; i <= total; i++) {
+          doc.setPage(i);
+          doc.text(`Halaman ${i} dari ${total}`, PW - M, PH - 8, { align: "right" });
+        }
+
+        const d = new Date();
+        const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        doc.save(`Dokumentasi_Foto_KBM_${stamp}.pdf`);
+      } catch (err) {
+        console.error(err);
+        alert("Gagal membuat PDF. Coba lagi.");
+      } finally {
+        if (pdfBtn) { pdfBtn.disabled = false; pdfBtn.textContent = labelAsli; }
+      }
     }
-    if (exportBtn) exportBtn.addEventListener("click", exportFotos);
+    if (pdfBtn) pdfBtn.addEventListener("click", exportFotosPdf);
 
     function openModal(title) {
-      modal.querySelector(".modal-header h3").textContent = title;
-      modal.classList.add("show");
-      modal.setAttribute("aria-hidden", "false");
+      const titleEl = document.getElementById("fotoFormTitle");
+      if (titleEl) titleEl.textContent = title;
+      formWrap.classList.add("show");
+      formWrap.setAttribute("aria-hidden", "false");
+      if (formWrap.scrollIntoView) formWrap.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
     function clearFormError() {
       if (formError) { formError.textContent = ""; formError.classList.remove("show"); }
@@ -1570,14 +2088,12 @@
       currentImageData = "";
     }
     function closeModal() {
-      modal.classList.remove("show");
-      modal.setAttribute("aria-hidden", "true");
+      formWrap.classList.remove("show");
+      formWrap.setAttribute("aria-hidden", "true");
       editingId = null;
       resetForm();
     }
-    closeBtn.addEventListener("click", closeModal);
     cancelBtn.addEventListener("click", closeModal);
-    modal.addEventListener("click", (e) => { if (e.target === modal) closeModal(); });
 
     // Isi dropdown kelas dari master data siswa
     async function loadKelas() {
@@ -1845,9 +2361,8 @@
 
   // ---------- Guru Wali (Penanganan Siswa) ----------
   function initPenanganan() {
-    const modal = document.getElementById("penangananModal");
+    const formWrap = document.getElementById("penangananFormWrap");
     const openBtn = document.getElementById("btnAddPenanganan");
-    const closeBtn = document.getElementById("penangananModalClose");
     const cancelBtn = document.getElementById("penangananCancel");
     const form = document.getElementById("penangananForm");
     const formError = document.getElementById("penangananFormError");
@@ -1855,15 +2370,15 @@
     const tbody = document.getElementById("penangananBody");
     const siswaInput = document.getElementById("p_siswa");
     const siswaList = document.getElementById("p_siswaList");
+    const siswaChips = document.getElementById("p_siswaChips");
     const kelasInput = document.getElementById("p_kelas");
     const fileInput = document.getElementById("p_foto");
     const preview = document.getElementById("p_fotoPreview");
     const removeWrap = document.getElementById("p_fotoRemoveWrap");
     const removeCheck = document.getElementById("p_fotoRemove");
     const statusFilter = document.getElementById("penStatus");
-    const searchInput = document.getElementById("penSearch");
-    const filterReset = document.getElementById("penFilterReset");
-    const exportBtn = document.getElementById("btnExportPenanganan");
+    const monthSel = document.getElementById("penMonth");
+    const yearSel = document.getElementById("penYear");
     const modalTitle = document.getElementById("penangananModalTitle");
     const pager = createPager("penangananPagination", renderRows);
 
@@ -1873,39 +2388,10 @@
     let currentFile = "";      // nama berkas foto lama (mode edit)
     let studentList = [];      // daftar siswa (untuk pencarian)
     let studentMap = {};       // id siswa -> objek siswa
-    let selectedSiswaId = null; // id siswa yang dipilih lewat pencarian
+    let selectedSiswa = [];    // siswa terpilih (satu form bisa berisi lebih dari satu)
 
     const fotoUrl = (file) => `/uploads/penanganan/${encodeURIComponent(file)}`;
 
-    // Ambil gambar sebagai dataURL (fetch menyertakan cookie sesi)
-    function toDataUrl(url) {
-      return fetch(url)
-        .then((res) => {
-          if (!res.ok) throw new Error("Gagal memuat foto");
-          return res.blob();
-        })
-        .then(
-          (blob) =>
-            new Promise((resolve, reject) => {
-              const fr = new FileReader();
-              fr.onload = () => resolve(fr.result);
-              fr.onerror = () => reject(new Error("Gagal membaca foto"));
-              fr.readAsDataURL(blob);
-            })
-        );
-    }
-
-    // Ekstensi gambar dari data URI (mis. "data:image/png;base64,..." -> "png")
-    function imageExtFromDataUrl(dataUrl) {
-      const m = /^data:image\/([a-zA-Z0-9.+-]+)/.exec(dataUrl || "");
-      if (!m) return "jpeg";
-      const t = m[1].toLowerCase();
-      if (t.includes("png")) return "png";
-      if (t.includes("gif")) return "gif";
-      if (t.includes("bmp")) return "bmp";
-      if (t.includes("svg")) return "svg";
-      return "jpeg"; // jpeg/jpg/webp -> turunkan ke jpeg
-    }
 
     function escapeHtml(s) {
       return String(s).replace(/[&<>"']/g, (c) => ({
@@ -1917,6 +2403,14 @@
       const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s));
       if (!m) return s;
       return `${m[3]}/${m[2]}/${m[1]}`;
+    }
+
+    // Daftar siswa pada satu catatan: kolom detail (JSON) atau baris lama.
+    function detailSiswa(r) {
+      let d = [];
+      try { d = r && r.detail ? JSON.parse(r.detail) : []; } catch { d = []; }
+      if (Array.isArray(d) && d.length) return d;
+      return [{ siswa_id: r && r.siswa_id, nama: (r && r.nama) || "", kelas: (r && r.kelas) || "" }];
     }
 
     function setErr(name, msg) {
@@ -1965,15 +2459,30 @@
     // ---------- Filter ----------
     function getFiltered() {
       const st = statusFilter ? statusFilter.value : "";
-      const q = (searchInput ? searchInput.value : "").trim().toLowerCase();
+      const month = monthSel ? monthSel.value : "";
+      const year = yearSel ? yearSel.value : "";
       return rows.filter((r) => {
         if (st && r.status !== st) return false;
-        if (q) {
-          const hay = `${r.nama || ""} ${r.kelas || ""} ${r.permasalahan || ""} ${r.keterangan || ""}`.toLowerCase();
-          if (!hay.includes(q)) return false;
+        if (month || year) {
+          const m = /^(\d{4})-(\d{2})/.exec(String(r.tanggal || ""));
+          if (!m) return false;
+          if (year && m[1] !== year) return false;
+          if (month && m[2] !== month) return false;
         }
         return true;
       });
+    }
+
+    // Isi dropdown tahun dari tahun yang ada pada data penanganan
+    function populateYears() {
+      if (!yearSel) return;
+      const cur = yearSel.value;
+      const years = [...new Set(
+        rows.map((r) => (/^(\d{4})/.exec(String(r.tanggal || "")) || [])[1]).filter(Boolean)
+      )].sort();
+      yearSel.innerHTML = '<option value="">Semua Tahun</option>' +
+        years.map((y) => `<option value="${y}">${y}</option>`).join("");
+      if (years.includes(cur)) yearSel.value = cur;
     }
 
     function chipClass(status) {
@@ -1997,14 +2506,19 @@
         pager.render(0);
         return;
       }
-      const view = pager.view(list, !!((statusFilter && statusFilter.value) || (searchInput && searchInput.value)));
+      const view = pager.view(list, !!((statusFilter && statusFilter.value) || (monthSel && monthSel.value) || (yearSel && yearSel.value)));
       tbody.innerHTML = view.rows
         .map((r, i) => {
+          const siswa = detailSiswa(r);
+          const namaList = siswa.map((s) => escapeHtml(s.nama)).join("<br>");
+          const kelasList = [...new Set(siswa.map((s) => s.kelas).filter(Boolean))]
+            .map((k) => escapeHtml(k))
+            .join("<br>");
           return `<tr>
             <td>${view.offset + i + 1}</td>
             <td>${formatTanggal(r.tanggal)}</td>
-            <td>${escapeHtml(r.nama)}</td>
-            <td>${escapeHtml(r.kelas)}</td>
+            <td>${namaList}</td>
+            <td>${kelasList}</td>
             <td>${escapeHtml(r.aspek || "")}</td>
             <td>${escapeHtml(r.permasalahan || "")}</td>
             <td>${escapeHtml(r.arahan || "")}</td>
@@ -2080,33 +2594,51 @@
     function selectStudent(id) {
       const s = studentMap[id];
       if (!s) return;
-      selectedSiswaId = id;
-      siswaInput.value = s.nama;
-      kelasInput.value = s.kelas || "";
+      const entry = { id: s.id, nama: s.nama, kelas: s.kelas || "" };
+      if (!selectedSiswa.some((x) => x.id === entry.id)) selectedSiswa.push(entry);
+      siswaInput.value = "";
+      renderSiswaChips();
       hideSuggestions();
-      setErr("siswa", "");
+      setErr("siswa_id", "");
+    }
+
+    function renderSiswaChips() {
+      if (siswaChips) {
+        siswaChips.innerHTML = selectedSiswa
+          .map((s, i) => `<span class="siswa-chip">
+            ${escapeHtml(s.nama)}${s.kelas ? ` <small>(${escapeHtml(s.kelas)})</small>` : ""}
+            <button type="button" data-idx="${i}" aria-label="Hapus ${escapeHtml(s.nama)}">×</button>
+          </span>`)
+          .join("");
+        siswaChips.querySelectorAll("[data-idx]").forEach((b) =>
+          b.addEventListener("click", () => {
+            selectedSiswa.splice(Number(b.dataset.idx), 1);
+            renderSiswaChips();
+          }));
+      }
+      const kelasUniq = [...new Set(selectedSiswa.map((s) => s.kelas).filter(Boolean))];
+      kelasInput.value = kelasUniq.join(", ");
     }
 
     function onSiswaInput() {
-      selectedSiswaId = null;
-      kelasInput.value = "";
-      setErr("siswa", "");
+      setErr("siswa_id", "");
       renderSuggestions();
     }
 
     function loadRows() {
       return fetch("/api/penanganan")
         .then((r) => r.json())
-        .then((d) => { rows = (d && d.data) || []; renderRows(); })
+        .then((d) => { rows = (d && d.data) || []; populateYears(); renderRows(); })
         .catch(() => {
           tbody.innerHTML = '<tr><td colspan="12" class="empty-row">Gagal memuat data.</td></tr>';
         });
     }
 
-    // ---------- Modal ----------
+    // ---------- Form inline ----------
     function openModal() {
-      modal.classList.add("show");
-      modal.setAttribute("aria-hidden", "false");
+      formWrap.classList.add("show");
+      formWrap.setAttribute("aria-hidden", "false");
+      if (formWrap.scrollIntoView) formWrap.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
     function resetForm() {
       form.reset();
@@ -2114,19 +2646,19 @@
       editingId = null;
       currentImageData = "";
       currentFile = "";
-      selectedSiswaId = null;
+      selectedSiswa = [];
       if (siswaInput) siswaInput.value = "";
-      kelasInput.value = "";
+      renderSiswaChips();
       hideSuggestions();
       if (preview) { preview.style.display = "none"; preview.removeAttribute("src"); }
-      if (removeWrap) removeWrap.style.display = "none";
+      if (removeWrap) removeWrap.hidden = true;
       if (removeCheck) removeCheck.checked = false;
       submitBtn.textContent = "Simpan";
       if (modalTitle) modalTitle.textContent = "Tambah Penanganan";
     }
     function closeModal() {
-      modal.classList.remove("show");
-      modal.setAttribute("aria-hidden", "true");
+      formWrap.classList.remove("show");
+      formWrap.setAttribute("aria-hidden", "true");
       resetForm();
     }
     function openEdit(id) {
@@ -2135,7 +2667,7 @@
       editingId = id;
       currentFile = row.file || "";
       currentImageData = "";
-      selectedSiswaId = null;
+      selectedSiswa = [];
       form.reset();
       clearFormError();
       form.tanggal.value = row.tanggal || "";
@@ -2147,19 +2679,21 @@
       form.koordinasi.value = row.koordinasi || "";
       form.keterangan.value = row.keterangan || "";
       if (preview) { preview.style.display = "none"; preview.removeAttribute("src"); }
-      if (removeWrap) removeWrap.style.display = currentFile ? "flex" : "none";
+      if (removeWrap) removeWrap.hidden = !currentFile;
       if (removeCheck) removeCheck.checked = false;
       submitBtn.textContent = "Simpan Perubahan";
       if (modalTitle) modalTitle.textContent = "Edit Penanganan";
       // Isi siswa dari master data, lalu tampilkan kelas otomatis
       loadStudents().then(() => {
-        if (row.siswa_id && studentMap[row.siswa_id]) {
-          selectStudent(row.siswa_id);
-        } else {
-          selectedSiswaId = null;
-          siswaInput.value = row.nama || "";
-          kelasInput.value = row.kelas || "";
-        }
+        selectedSiswa = detailSiswa(row).map((s) => {
+          const master = s.siswa_id != null ? studentMap[s.siswa_id] : null;
+          return {
+            id: s.siswa_id ?? null,
+            nama: (master && master.nama) || s.nama || "",
+            kelas: (master && master.kelas) || s.kelas || "",
+          };
+        });
+        renderSiswaChips();
       });
       openModal();
     }
@@ -2169,7 +2703,7 @@
       e.preventDefault();
       clearFormError();
       const tanggal = form.tanggal.value.trim();
-      const siswa_id = selectedSiswaId;
+      const siswa_ids = selectedSiswa.map((s) => s.id).filter((v) => v != null);
       const aspek = form.aspek.value.trim();
       const permasalahan = form.permasalahan.value.trim();
       const arahan = form.arahan.value.trim();
@@ -2180,11 +2714,11 @@
 
       let ok = true;
       if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) { setErr("tanggal", "Tanggal wajib diisi."); ok = false; }
-      if (!siswa_id) { setErr("siswa", "Pilih siswa."); ok = false; }
+      if (!siswa_ids.length) { setErr("siswa_id", "Pilih minimal satu siswa."); ok = false; }
       if (!permasalahan) { setErr("permasalahan", "Permasalahan wajib diisi."); ok = false; }
       if (!ok) return;
 
-      const payload = { tanggal, siswa_id, aspek, permasalahan, arahan, batas_waktu, status, koordinasi, keterangan };
+      const payload = { tanggal, siswa_ids, aspek, permasalahan, arahan, batas_waktu, status, koordinasi, keterangan };
       if (currentImageData) payload.image = currentImageData;
       if (editingId && removeCheck && removeCheck.checked) payload.removeImage = true;
 
@@ -2224,77 +2758,31 @@
       }
     }
 
-    // ---------- Export Excel (dengan foto ter-embed, sama seperti Foto KBM) ----------
-    async function exportExcel() {
-      if (typeof ExcelJS === "undefined") { alert("Library export (ExcelJS) belum termuat."); return; }
+    // Export PDF Guru Wali (kartu berfoto)
+    const pdfBtn = document.getElementById("btnExportPenangananPdf");
+    async function exportPenangananPdf() {
       const list = getFiltered();
-      if (!list.length) { alert("Tidak ada data untuk diexport."); return; }
-
-      // Muat foto (jika ada) sebagai dataURL
-      const imgs = await Promise.all(
-        list.map((r) => (r.file ? toDataUrl(fotoUrl(r.file)).catch(() => "") : Promise.resolve("")))
-      );
-
-      const header = ["No", "Tanggal", "Nama", "Kelas", "Aspek", "Permasalahan", "Arahan", "Batas Waktu", "Status", "Koordinasi", "Keterangan", "Foto"];
-      const wb = new ExcelJS.Workbook();
-      const ws = wb.addWorksheet("Guru Wali");
-      ws.columns = [
-        { width: 5 }, { width: 14 }, { width: 24 }, { width: 10 }, { width: 18 },
-        { width: 40 }, { width: 40 }, { width: 14 }, { width: 20 }, { width: 16 },
-        { width: 30 }, { width: 16 },
-      ];
-      ws.addRow(header);
-      list.forEach((r, i) => {
-        ws.addRow([
-          i + 1,
-          formatTanggal(r.tanggal),
-          r.nama || "",
-          r.kelas || "",
-          r.aspek || "",
-          r.permasalahan || "",
-          r.arahan || "",
-          r.batas_waktu ? formatTanggal(r.batas_waktu) : "",
-          r.status || "",
-          r.koordinasi || "",
-          r.keterangan || "",
-          "", // kolom Foto diisi gambar lewat addImage
-        ]);
+      await exportPdfKartu({
+        judul: "CATATAN GURU WALI / PENANGANAN SISWA",
+        filePrefix: "guru_wali",
+        periode: "",
+        entri: list.map((r) => ({
+          judul: `${formatTanggal(r.tanggal)} · ${detailSiswa(r).map((s) => s.nama).join(", ")}`,
+          meta: [
+            r.aspek ? `Aspek: ${r.aspek}` : "",
+            r.status ? `Status: ${r.status}` : "",
+            r.batas_waktu ? `Batas: ${formatTanggal(r.batas_waktu)}` : "",
+          ].filter(Boolean).join(" · "),
+          isi: [
+            r.permasalahan ? `Masalah: ${r.permasalahan}` : "",
+            r.arahan ? `Arahan: ${r.arahan}` : "",
+            r.keterangan ? `Ket: ${r.keterangan}` : "",
+          ].filter(Boolean).join(" "),
+          foto: r.file ? fotoUrl(r.file) : null,
+        })),
       });
-
-      // Tinggi baris agar foto tidak tertutup
-      ws.getRow(1).height = 20;
-      for (let i = 2; i <= list.length + 1; i++) ws.getRow(i).height = 90;
-
-      // Tempel foto ke kolom L (indeks 11) pada tiap baris data
-      imgs.forEach((b64, i) => {
-        if (!b64) return;
-        try {
-          const id = wb.addImage({ base64: b64, extension: imageExtFromDataUrl(b64) });
-          ws.addImage(id, {
-            tl: { col: 11, row: i + 1 },
-            ext: { width: 160, height: 120 },
-          });
-        } catch (err) {
-          console.error("Gagal menyisipkan foto baris ke-" + (i + 1), err);
-        }
-      });
-
-      const d = new Date();
-      const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-      wb.xlsx.writeBuffer()
-        .then((buf) => {
-          const blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement("a");
-          a.href = url;
-          a.download = `guru_wali_${stamp}.xlsx`;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          URL.revokeObjectURL(url);
-        })
-        .catch(() => alert("Gagal mengexport."));
     }
+    if (pdfBtn) pdfBtn.addEventListener("click", exportPenangananPdf);
 
     // ---------- Listener ----------
     if (openBtn) {
@@ -2304,9 +2792,7 @@
         openModal();
       });
     }
-    if (closeBtn) closeBtn.addEventListener("click", closeModal);
     if (cancelBtn) cancelBtn.addEventListener("click", closeModal);
-    modal.addEventListener("click", (e) => { if (e.target === modal) closeModal(); });
     if (siswaInput) {
       siswaInput.addEventListener("input", onSiswaInput);
       siswaInput.addEventListener("focus", renderSuggestions);
@@ -2342,25 +2828,16 @@
     }
     form.addEventListener("submit", submitHandler);
     if (statusFilter) statusFilter.addEventListener("change", () => { pager.reset(); renderRows(); });
-    if (searchInput) searchInput.addEventListener("input", () => { pager.reset(); renderRows(); });
-    if (filterReset) {
-      filterReset.addEventListener("click", () => {
-        if (statusFilter) statusFilter.value = "";
-        if (searchInput) searchInput.value = "";
-        pager.reset();
-        renderRows();
-      });
-    }
-    if (exportBtn) exportBtn.addEventListener("click", exportExcel);
+    if (monthSel) monthSel.addEventListener("change", () => { pager.reset(); renderRows(); });
+    if (yearSel) yearSel.addEventListener("change", () => { pager.reset(); renderRows(); });
 
     loadRows();
   }
 
   // ---------- Budaya Positif ----------
   function initBudayaPositif() {
-    const modal = document.getElementById("budayaModal");
+    const formWrap = document.getElementById("budayaFormWrap");
     const openBtn = document.getElementById("btnAddBudaya");
-    const closeBtn = document.getElementById("budayaModalClose");
     const cancelBtn = document.getElementById("budayaCancel");
     const form = document.getElementById("budayaForm");
     const formError = document.getElementById("budayaFormError");
@@ -2377,8 +2854,6 @@
     const preview = document.getElementById("bp_fotoPreview");
     const monthSel = document.getElementById("bpMonth");
     const yearSel = document.getElementById("bpYear");
-    const filterReset = document.getElementById("bpFilterReset");
-    const exportBtn = document.getElementById("btnExportBudaya");
     const modalTitle = document.getElementById("budayaModalTitle");
     const pager = createPager("budayaPagination", renderRows);
 
@@ -2388,36 +2863,6 @@
     let currentFile = "";
 
     const fotoUrl = (file) => `/uploads/budaya_positif/${encodeURIComponent(file)}`;
-
-    // Ambil gambar sebagai dataURL (fetch menyertakan cookie sesi)
-    function toDataUrl(url) {
-      return fetch(url)
-        .then((res) => {
-          if (!res.ok) throw new Error("Gagal memuat foto");
-          return res.blob();
-        })
-        .then(
-          (blob) =>
-            new Promise((resolve, reject) => {
-              const fr = new FileReader();
-              fr.onload = () => resolve(fr.result);
-              fr.onerror = () => reject(new Error("Gagal membaca foto"));
-              fr.readAsDataURL(blob);
-            })
-        );
-    }
-
-    // Ekstensi gambar dari data URI
-    function imageExtFromDataUrl(dataUrl) {
-      const m = /^data:image\/([a-zA-Z0-9.+-]+)/.exec(dataUrl || "");
-      if (!m) return "jpeg";
-      const t = m[1].toLowerCase();
-      if (t.includes("png")) return "png";
-      if (t.includes("gif")) return "gif";
-      if (t.includes("bmp")) return "bmp";
-      if (t.includes("svg")) return "svg";
-      return "jpeg";
-    }
 
     function escapeHtml(s) {
       return String(s).replace(/[&<>"']/g, (c) => ({
@@ -2599,8 +3044,9 @@
     }
 
     function openModal() {
-      modal.classList.add("show");
-      modal.setAttribute("aria-hidden", "false");
+      formWrap.classList.add("show");
+      formWrap.setAttribute("aria-hidden", "false");
+      if (formWrap.scrollIntoView) formWrap.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
     function resetForm() {
       form.reset();
@@ -2613,8 +3059,8 @@
       if (modalTitle) modalTitle.textContent = "Tambah Budaya Positif";
     }
     function closeModal() {
-      modal.classList.remove("show");
-      modal.setAttribute("aria-hidden", "true");
+      formWrap.classList.remove("show");
+      formWrap.setAttribute("aria-hidden", "true");
       resetForm();
     }
     function openEdit(id) {
@@ -2695,66 +3141,26 @@
       }
     }
 
-    // ---------- Export Excel (foto ter-embed) ----------
-    async function exportExcel() {
-      if (typeof ExcelJS === "undefined") { alert("Library export (ExcelJS) belum termuat."); return; }
+    // Export PDF Budaya Positif (kartu berfoto)
+    const pdfBtn = document.getElementById("btnExportBudayaPdf");
+    async function exportBudayaPdf() {
       const list = getFiltered();
-      if (!list.length) { alert("Tidak ada data untuk diexport."); return; }
-
-      const imgs = await Promise.all(
-        list.map((r) => (r.file ? toDataUrl(fotoUrl(r.file)).catch(() => "") : Promise.resolve("")))
-      );
-
-      const header = ["No", "Tanggal", "Kelas", "Tahun Angkatan", "Kegiatan", "Keterangan", "Foto"];
-      const wb = new ExcelJS.Workbook();
-      const ws = wb.addWorksheet("Budaya Positif");
-      ws.columns = [
-        { width: 5 }, { width: 14 }, { width: 14 }, { width: 14 }, { width: 30 }, { width: 40 }, { width: 16 },
-      ];
-      ws.addRow(header);
-      list.forEach((r, i) => {
-        ws.addRow([
-          i + 1,
-          formatTanggal(r.tanggal),
-          r.kelas || "",
-          r.angkatan || "",
-          r.kegiatan || "",
-          r.keterangan || "",
-          "", // kolom Foto diisi gambar lewat addImage
-        ]);
+      await exportPdfKartu({
+        judul: "DOKUMENTASI BUDAYA POSITIF",
+        filePrefix: "budaya_positif",
+        periode: periodeDariFilter(
+          document.getElementById("bpMonth"),
+          document.getElementById("bpYear")
+        ),
+        entri: list.map((r) => ({
+          judul: `${formatTanggal(r.tanggal)} · ${r.kelas || ""}`,
+          meta: r.angkatan ? `Angkatan ${r.angkatan}` : "",
+          isi: [r.kegiatan || "", r.keterangan || ""].filter(Boolean).join(" - "),
+          foto: r.file ? fotoUrl(r.file) : null,
+        })),
       });
-
-      ws.getRow(1).height = 20;
-      for (let i = 2; i <= list.length + 1; i++) ws.getRow(i).height = 90;
-
-      // Foto di kolom G (indeks 6)
-      imgs.forEach((b64, i) => {
-        if (!b64) return;
-        try {
-          const id = wb.addImage({ base64: b64, extension: imageExtFromDataUrl(b64) });
-          ws.addImage(id, { tl: { col: 6, row: i + 1 }, ext: { width: 160, height: 120 } });
-        } catch (err) {
-          console.error("Gagal menyisipkan foto baris ke-" + (i + 1), err);
-        }
-      });
-
-      const d = new Date();
-      const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-      try {
-        const buf = await wb.xlsx.writeBuffer();
-        const blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `budaya_positif_${stamp}.xlsx`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-      } catch {
-        alert("Gagal mengexport.");
-      }
     }
+    if (pdfBtn) pdfBtn.addEventListener("click", exportBudayaPdf);
 
     // ---------- Listener ----------
     if (openBtn) {
@@ -2765,9 +3171,7 @@
       });
     }
     if (kelasSelect) kelasSelect.addEventListener("change", () => loadAngkatan(kelasSelect.value));
-    if (closeBtn) closeBtn.addEventListener("click", closeModal);
     if (cancelBtn) cancelBtn.addEventListener("click", closeModal);
-    modal.addEventListener("click", (e) => { if (e.target === modal) closeModal(); });
     if (fileInput) {
       fileInput.addEventListener("change", async function () {
         const file = fileInput.files && fileInput.files[0];
@@ -2790,14 +3194,6 @@
     form.addEventListener("submit", submitHandler);
     if (monthSel) monthSel.addEventListener("change", renderRows);
     if (yearSel) yearSel.addEventListener("change", renderRows);
-    if (exportBtn) exportBtn.addEventListener("click", exportExcel);
-    if (filterReset) {
-      filterReset.addEventListener("click", () => {
-        if (monthSel) monthSel.value = "";
-        if (yearSel) yearSel.value = "";
-        renderRows();
-      });
-    }
     // Viewer
     viewerClose.addEventListener("click", closeViewer);
     viewer.addEventListener("click", (e) => { if (e.target === viewer) closeViewer(); });
@@ -2825,14 +3221,32 @@
     const tbody = document.getElementById("nilaiBody");
     const kelasSelect = document.getElementById("n_kelas");
     const angkatanSelect = document.getElementById("n_angkatan");
-    const mapelSelect = document.getElementById("n_mapel");
-    const materiSelect = document.getElementById("n_materi");
+    const mapelInput = document.getElementById("n_mapel");
+    const materiInput = document.getElementById("n_materi");
+    const mapelListEl = document.getElementById("n_mapel_list");
+    const materiListEl = document.getElementById("n_materi_list");
+
+    // Mapel & Materi berupa input pencarian (datalist), bukan dropdown.
+    function isiMapelDatalist(selected) {
+      if (!mapelListEl) return;
+      mapelListEl.innerHTML = (mapelMasterCache || [])
+        .map((m) => `<option value="${escapeAttr(m.nama)}"></option>`)
+        .join("");
+      if (selected != null) mapelInput.value = selected;
+    }
+    function isiMateriDatalist(mapelNama, selected) {
+      if (!materiListEl) return;
+      const m = (mapelMasterCache || []).find((x) => x.nama === mapelNama);
+      materiListEl.innerHTML = ((m && m.materi) || [])
+        .map((x) => `<option value="${escapeAttr(x.nama)}"></option>`)
+        .join("");
+      if (selected != null) materiInput.value = selected;
+    }
     const siswaListEl = document.getElementById("nilaiSiswaList");
     const terisiEl = document.getElementById("nilaiTerisi");
     const rataEl = document.getElementById("nilaiRata");
     const monthSel = document.getElementById("nilaiMonth");
     const yearSel = document.getElementById("nilaiYear");
-    const filterReset = document.getElementById("nilaiFilterReset");
     const exportBtn = document.getElementById("btnExportNilai");
     const modalTitle = document.getElementById("nilaiModalTitle");
     const viewer = document.getElementById("nilaiViewer");
@@ -3091,8 +3505,8 @@
         kelasSelect.value = row.kelas || "";
         return loadMapelMaster();
       }).then(() => {
-        fillMapelSelect(mapelSelect, row.mapel || "");
-        fillMateriSelect(materiSelect, row.mapel || "", row.materi || "");
+        isiMapelDatalist(row.mapel || "");
+        isiMateriDatalist(row.mapel || "", row.materi || "");
         if (angkatanSelect) angkatanSelect.value = "";
         return loadSiswaKelas(row.kelas || "", savedDetail);
       });
@@ -3135,52 +3549,351 @@
       viewer.setAttribute("aria-hidden", "true");
     }
 
-    // ---------- Export Excel ----------
-    function exportNilai() {
-      if (typeof ExcelJS === "undefined") { alert("Library export (ExcelJS) belum termuat."); return; }
-      const list = getFiltered();
-      if (!list.length) { alert("Tidak ada data untuk diexport."); return; }
-      const wb = new ExcelJS.Workbook();
-      const ws = wb.addWorksheet("Nilai");
-      ws.columns = [
-        { header: "No", key: "no", width: 5 },
-        { header: "Tanggal", key: "tanggal", width: 14 },
-        { header: "Kelas", key: "kelas", width: 16 },
-        { header: "Mata Pelajaran", key: "mapel", width: 22 },
-        { header: "Materi", key: "materi", width: 24 },
-        { header: "Jenis", key: "jenis", width: 16 },
-        { header: "Terisi", key: "terisi", width: 10 },
-        { header: "Rata-rata", key: "rata", width: 12 },
-      ];
-      list.forEach((r, i) => {
-        ws.addRow({
-          no: i + 1,
-          tanggal: formatTanggal(r.tanggal),
-          kelas: r.kelas || "",
-          mapel: r.mapel || "",
-          materi: r.materi || "",
-          jenis: r.jenis || "",
-          terisi: r.terisi ?? 0,
-          rata: Number(r.rata_rata || 0).toFixed(2),
-        });
-      });
-      ws.getRow(1).font = { bold: true };
+    // ---------- Export Excel: rekap nilai per siswa (format dokumen) ----------
+    const exportModal = document.getElementById("nilaiExportModal");
+    const exportMonthSel = document.getElementById("nilaiExportMonth");
+    const exportYearSel = document.getElementById("nilaiExportYear");
+    const exportKelasSel = document.getElementById("nilaiExportKelas");
+    const exportMapelInput = document.getElementById("nilaiExportMapel");
+    const exportMapelListEl = document.getElementById("nilaiExportMapelList");
+    const exportError = document.getElementById("nilaiExportError");
+    const exportSubmit = document.getElementById("nilaiExportSubmit");
 
-      const d = new Date();
-      const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-      wb.xlsx.writeBuffer()
-        .then((buf) => {
-          const blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement("a");
-          a.href = url;
-          a.download = `nilai_${stamp}.xlsx`;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          URL.revokeObjectURL(url);
-        })
-        .catch(() => alert("Gagal mengexport."));
+    function closeExportModal() {
+      if (!exportModal) return;
+      exportModal.classList.remove("show");
+      exportModal.setAttribute("aria-hidden", "true");
+    }
+
+    function setExportErr(field, msg) {
+      const input = document.getElementById("nilaiExport" + field);
+      const err = document.getElementById("err_nilaiExport" + field);
+      if (input) input.closest(".field").classList.toggle("invalid", !!msg);
+      if (err) err.textContent = msg || "";
+    }
+
+    async function openExportModal() {
+      if (!exportModal) return;
+      const years = [...new Set(rows
+        .map((r) => (/^(\d{4})/.exec(String(r.tanggal || "")) || [])[1])
+        .filter(Boolean))].sort();
+      exportYearSel.innerHTML = '<option value="">— Pilih Tahun —</option>' +
+        years.map((t) => `<option value="${t}">${t}</option>`).join("");
+      exportMonthSel.value = monthSel ? monthSel.value : "";
+      exportYearSel.value = yearSel && years.includes(yearSel.value)
+        ? yearSel.value
+        : (years.length === 1 ? years[0] : "");
+      try {
+        const res = await fetch("/api/kelas");
+        const list = res.ok ? ((await res.json()).data || []) : [];
+        exportKelasSel.innerHTML = '<option value="">— Pilih Kelas —</option>' +
+          list.map((k) => `<option value="${escapeAttr(k)}">${escapeAttr(k)}</option>`).join("");
+      } catch { /* abaikan */ }
+      await loadMapelMaster();
+      exportMapelListEl.innerHTML = (mapelMasterCache || [])
+        .map((m) => `<option value="${escapeAttr(m.nama)}"></option>`)
+        .join("");
+      exportMapelInput.value = "";
+      ["Month", "Year", "Kelas", "Mapel"].forEach((f) => setExportErr(f, ""));
+      exportError.textContent = "";
+      exportError.classList.remove("show");
+      exportModal.classList.add("show");
+      exportModal.setAttribute("aria-hidden", "false");
+    }
+
+    // Tulis workbook berformat dokumen: kop, tabel nilai per tanggal, tanda tangan
+    async function tulisExcelNilai({ dataRows, columns, month, year, mapel, kelasLabel, profil }) {
+      const wb = new ExcelJS.Workbook();
+      const ws = wb.addWorksheet("Nilai", {
+        pageSetup: {
+          paperSize: 9, // A4
+          orientation: "landscape",
+          fitToPage: true,
+          fitToWidth: 1,
+          fitToHeight: 0,
+          margins: { left: 0.4, right: 0.4, top: 0.6, bottom: 0.6, header: 0.3, footer: 0.3 },
+        },
+      });
+      const NCOL = 5 + columns.length; // No, NIS, Nama, kolom per materi/tanggal..., Rata-Rata, Status
+      const widths = [6, 12, 30, ...columns.map(() => 10), 9, 13];
+      widths.forEach((w, i) => { ws.getColumn(i + 1).width = w; });
+
+      const borderAll = () => ({
+        top: { style: "thin" }, left: { style: "thin" },
+        bottom: { style: "thin" }, right: { style: "thin" },
+      });
+      const mergeText = (rowNum, value, font, height) => {
+        ws.mergeCells(rowNum, 1, rowNum, NCOL);
+        const c = ws.getCell(rowNum, 1);
+        c.value = value;
+        c.font = font;
+        c.alignment = { horizontal: "center", vertical: "middle" };
+        if (height) ws.getRow(rowNum).height = height;
+      };
+
+      // ---- Kop surat ----
+      mergeText(1, "PEMERINTAH PROVINSI KALIMANTAN SELATAN", { bold: true, size: 12 }, 16);
+      mergeText(2, "DINAS PENDIDIKAN DAN KEBUDAYAAN", { bold: true, size: 12 }, 16);
+      mergeText(3, String(profil.sekolah).toUpperCase(), { bold: true, size: 14 }, 20);
+      mergeText(4, String(profil.alamat || ""), { size: 9 }, 14);
+      for (let i = 1; i <= NCOL; i++) ws.getCell(4, i).border = { bottom: { style: "double" } };
+      ws.getRow(5).height = 8;
+
+      // ---- Judul ----
+      const periodeLabel = `${BULAN_ID[Number(month) - 1]} ${year}`;
+      mergeText(7, "NILAI SISWA", { bold: true, size: 13, underline: true }, 20);
+      mergeText(8, `Mata Pelajaran : ${mapel || "-"}`, { size: 10 }, 16);
+      mergeText(9, `Bulan: ${periodeLabel} · Kelas: ${kelasLabel}`, { size: 10 }, 16);
+
+      // ---- Header tabel (2 baris: materi di atas, tanggal di bawah) ----
+      const HEADER_ROW = 11;
+      const SUB_ROW = HEADER_ROW + 1;
+      const labelTanggal = (t) => {
+        const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(t);
+        return m ? `${m[3]}/${m[2]}/${m[1]}` : t;
+      };
+      // Gaya seluruh sel header lebih dulu, lalu merge, lalu isi nilai.
+      for (let c = 1; c <= NCOL; c++) {
+        [HEADER_ROW, SUB_ROW].forEach((r) => {
+          const cell = ws.getCell(r, c);
+          cell.font = { bold: true, size: 9 };
+          cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+          cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFEEF0FF" } };
+          cell.border = borderAll();
+        });
+      }
+      const rataCol = 4 + columns.length; // kolom Rata-Rata
+      const statusCol = rataCol + 1;      // kolom Status
+      [[1, "No"], [2, "NIS"], [3, "Nama Siswa"], [rataCol, "Rata-Rata"], [statusCol, "Status"]]
+        .forEach(([c, label]) => {
+          ws.mergeCells(HEADER_ROW, c, SUB_ROW, c);
+          ws.getCell(HEADER_ROW, c).value = label;
+        });
+      // Kelompokkan kolom per materi, satu blok merge per materi.
+      let ci = 0;
+      while (ci < columns.length) {
+        const materiNama = columns[ci].materi;
+        let cj = ci;
+        while (cj < columns.length && columns[cj].materi === materiNama) cj++;
+        const from = 4 + ci;
+        const to = 4 + cj - 1;
+        if (to > from) ws.mergeCells(HEADER_ROW, from, HEADER_ROW, to);
+        ws.getCell(HEADER_ROW, from).value = `Materi : ${materiNama}`;
+        for (let k = ci; k < cj; k++) {
+          ws.getCell(SUB_ROW, 4 + k).value = labelTanggal(columns[k].tanggal);
+        }
+        ci = cj;
+      }
+      ws.getRow(HEADER_ROW).height = 26;
+      ws.getRow(SUB_ROW).height = 18;
+
+      // ---- Data ----
+      const statusOf = (v) => v >= 90 ? "Sangat Baik" : v >= 80 ? "Baik" : v >= 70 ? "Cukup" : "Kurang";
+      const statusFill = {
+        "Sangat Baik": "FFE8F7EE", "Baik": "FFEEF0FF",
+        "Cukup": "FFFFF4E0", "Kurang": "FFFDECEC",
+      };
+      const rataDari = (arr) => {
+        if (!arr || !arr.length) return "";
+        const v = arr.reduce((a, b) => a + b, 0) / arr.length;
+        return Number(v.toFixed(2));
+      };
+      let rn = SUB_ROW + 1;
+      dataRows.forEach((r, idx) => {
+        const row = ws.getRow(rn++);
+        const rata = rataDari(r.skor);
+        const status = r.skor.length ? statusOf(rata) : "-";
+        const nilai = [
+          idx + 1, String(r.nis ?? ""), r.nama || "",
+          ...columns.map((col) => rataDari(r.cols.get(col.key))),
+          rata, status,
+        ];
+        nilai.forEach((v, i) => {
+          const c = row.getCell(i + 1);
+          c.value = v;
+          c.border = borderAll();
+          c.font = { size: 9 };
+          c.alignment = { vertical: "middle", horizontal: i === 2 ? "left" : "center" };
+          if (i === 1) c.numFmt = "@"; // NIS tetap teks (nol di depan tidak hilang)
+          if (i >= 3 && i < nilai.length - 1) c.numFmt = "0.##";
+          if (i === nilai.length - 1 && status !== "-") {
+            c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: statusFill[status] } };
+          }
+        });
+        row.height = 16;
+      });
+      if (!dataRows.length) {
+        ws.mergeCells(rn, 1, rn, NCOL);
+        const c = ws.getCell(rn, 1);
+        c.value = "Tidak ada siswa pada filter ini.";
+        c.alignment = { horizontal: "center" };
+        c.font = { italic: true };
+        rn++;
+      }
+
+      // ---- Tanda tangan ----
+      const sig = rn + 2;
+      const rightFrom = Math.max(NCOL - 3, 4);
+      const block = (row, from, to, value, align, bold) => {
+        ws.mergeCells(row, from, row, to);
+        const c = ws.getCell(row, from);
+        c.value = value;
+        c.font = { size: 10, bold: !!bold };
+        c.alignment = { horizontal: align };
+      };
+      const tglCetak = new Date().toLocaleDateString("id-ID", {
+        day: "numeric", month: "long", year: "numeric",
+      });
+      block(sig, 1, 2, "Mengetahui,", "left");
+      block(sig, rightFrom, NCOL, `Banjarmasin, ${tglCetak}`, "right");
+      block(sig + 1, 1, 2, "Kepala Sekolah", "left");
+      block(sig + 1, rightFrom, NCOL, "Guru Pengajar", "right");
+      for (let i = 2; i <= 4; i++) ws.getRow(sig + i).height = 16;
+      block(sig + 5, 1, 2, profil.nama_kepsek, "left", true);
+      block(sig + 5, rightFrom, NCOL, profil.nama_guru, "right", true);
+      block(sig + 6, 1, 2, `NIP. ${profil.nip_kepsek}`, "left");
+      block(sig + 6, rightFrom, NCOL, `NIP. ${profil.nip}`, "right");
+
+      // ---- Logo sekolah di kop ----
+      try {
+        const logoData = await fetchDataUrl("assets/logo-simp.png");
+        const logoId = wb.addImage({ base64: logoData, extension: "png" });
+        ws.addImage(logoId, { tl: { col: 0.1, row: 0.1 }, ext: { width: 58, height: 58 } });
+      } catch { /* logo opsional */ }
+
+      // ---- Unduh ----
+      const buf = await wb.xlsx.writeBuffer();
+      const blob = new Blob([buf], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const mapelSlug = mapel ? "_" + mapel.replace(/[^\w]+/g, "_") : "";
+      a.href = url;
+      a.download = `nilai_${year}-${month}${mapelSlug}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    async function exportNilaiExcel() {
+      if (typeof ExcelJS === "undefined") {
+        alert("Library export (ExcelJS) belum termuat. Muat ulang halaman.");
+        return;
+      }
+      const month = exportMonthSel.value;
+      const year = exportYearSel.value;
+      const kelas = exportKelasSel.value;
+      const mapel = exportMapelInput.value.trim();
+      exportError.textContent = "";
+      exportError.classList.remove("show");
+      ["Month", "Year", "Kelas", "Mapel"].forEach((f) => setExportErr(f, ""));
+      let ok = true;
+      if (!month) { setExportErr("Month", "Bulan wajib dipilih."); ok = false; }
+      if (!year) { setExportErr("Year", "Tahun wajib dipilih."); ok = false; }
+      if (!kelas) { setExportErr("Kelas", "Kelas wajib dipilih."); ok = false; }
+      if (!mapel) { setExportErr("Mapel", "Mata pelajaran wajib diisi."); ok = false; }
+      if (!ok) {
+        exportError.textContent = "Lengkapi bulan, tahun, kelas, dan mata pelajaran terlebih dahulu.";
+        exportError.classList.add("show");
+        return;
+      }
+      if (mapel && !mapelAda(mapel)) {
+        setExportErr("Mapel", "Mata pelajaran tidak ada di master data.");
+        return;
+      }
+
+      exportSubmit.disabled = true;
+      try {
+        const profil = await ambilProfilPdf();
+        if (!profil) return;
+
+        const list = rows.filter((r) => {
+          const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(r.tanggal || ""));
+          if (!m || m[1] !== year || m[2] !== month) return false;
+          if (kelas && String(r.kelas || "").trim() !== kelas) return false;
+          if (mapel && String(r.mapel || "") !== mapel) return false;
+          return true;
+        });
+        if (!list.length) {
+          exportError.textContent = "Tidak ada data nilai pada filter ini.";
+          exportError.classList.add("show");
+          return;
+        }
+
+        const sRes = await fetch("/api/siswa");
+        if (sRes.status === 401) { location.replace("/"); return; }
+        const siswa = ((await sRes.json()).data) || [];
+
+        // Kolom tabel: satu kolom per kombinasi materi + tanggal, dikelompokkan per materi.
+        const colKey = (materi, tgl) => JSON.stringify([materi, tgl]);
+        const colMap = new Map();
+        list.forEach((r) => {
+          const tgl = String(r.tanggal || "").slice(0, 10);
+          const materiNama = String(r.materi || "").trim() || "(Tanpa Materi)";
+          const key = colKey(materiNama, tgl);
+          if (!colMap.has(key)) colMap.set(key, { materi: materiNama, tanggal: tgl, key });
+        });
+        const columns = [...colMap.values()].sort(
+          (a, b) => a.materi.localeCompare(b.materi, "id", { sensitivity: "base" })
+            || a.tanggal.localeCompare(b.tanggal)
+        );
+
+        // Agregasi skor per siswa per kolom (materi + tanggal)
+        const per = new Map();
+        list.forEach((r) => {
+          let detail = [];
+          try { detail = r.detail ? JSON.parse(r.detail) : []; } catch { detail = []; }
+          const tgl = String(r.tanggal || "").slice(0, 10);
+          const materiNama = String(r.materi || "").trim() || "(Tanpa Materi)";
+          const key = colKey(materiNama, tgl);
+          detail.forEach((d) => {
+            const skor = Number(d.skor);
+            if (!Number.isFinite(skor)) return;
+            const sKey = d.siswa_id != null
+              ? "id:" + d.siswa_id
+              : "nm:" + String(d.nama || "").trim().toLowerCase();
+            let a = per.get(sKey);
+            if (!a) { a = { nama: d.nama || "", cols: new Map(), skor: [] }; per.set(sKey, a); }
+            a.skor.push(skor);
+            if (!a.cols.has(key)) a.cols.set(key, []);
+            a.cols.get(key).push(skor);
+          });
+        });
+
+        const kelasSet = new Set(list.map((r) => String(r.kelas || "").trim()).filter(Boolean));
+        const kelasLabel = kelas || (kelasSet.size === 1 ? [...kelasSet][0] : "Semua Kelas");
+
+        const used = new Set();
+        const dataRows = [];
+        siswa
+          .filter((s) => !kelasSet.size || kelasSet.has(String(s.kelas || "").trim()))
+          .sort((a, b) => String(a.kelas || "").localeCompare(String(b.kelas || ""), "id")
+            || String(a.nama || "").localeCompare(String(b.nama || ""), "id", { sensitivity: "base" }))
+          .forEach((s) => {
+            const kId = "id:" + s.id;
+            const kNm = "nm:" + String(s.nama || "").trim().toLowerCase();
+            const a = per.get(kId) || per.get(kNm) || { cols: new Map(), skor: [] };
+            if (per.has(kId)) used.add(kId);
+            if (per.has(kNm)) used.add(kNm);
+            dataRows.push({ nis: s.nis, nama: s.nama, cols: a.cols, skor: a.skor });
+          });
+        per.forEach((a, key) => {
+          if (!used.has(key)) {
+            dataRows.push({ nis: "-", nama: a.nama || "(tidak dikenal)", cols: a.cols, skor: a.skor });
+          }
+        });
+
+        await tulisExcelNilai({ dataRows, columns, month, year, mapel, kelasLabel, profil });
+        closeExportModal();
+      } catch (err) {
+        console.error(err);
+        exportError.textContent = "Gagal membuat file Excel. Coba lagi.";
+        exportError.classList.add("show");
+      } finally {
+        exportSubmit.disabled = false;
+      }
     }
 
     async function submitHandler(e) {
@@ -3199,6 +3912,9 @@
       if (!angkatan) { setErr("angkatan", "Tahun Angkatan wajib dipilih."); ok = false; }
       if (!mapel) { setErr("mapel", "Mata Pelajaran wajib dipilih."); ok = false; }
       if (!materi) { setErr("materi", "Materi wajib dipilih."); ok = false; }
+      // Nilai harus berasal dari master data mapel.
+      if (mapel && !mapelAda(mapel)) { setErr("mapel", "Mata pelajaran tidak ada di master data."); ok = false; }
+      if (materi && !materiAda(mapel, materi)) { setErr("materi", "Materi tidak ada di master data mapel tersebut."); ok = false; }
       if (!ok) return;
 
       const detail = detailRows.map((d) => ({ siswa_id: d.siswa_id, nama: d.nama, skor: d.skor }));
@@ -3244,28 +3960,61 @@
       resetForm();
       loadKelas();
       loadMapelMaster().then(() => {
-        fillMapelSelect(mapelSelect);
-        fillMateriSelect(materiSelect, "");
+        isiMapelDatalist("");
+        isiMateriDatalist("", "");
       });
       openModal();
     });
     if (cancelBtn) cancelBtn.addEventListener("click", closeModal);
     if (kelasSelect) kelasSelect.addEventListener("change", () => loadSiswaKelas(kelasSelect.value, null));
     if (angkatanSelect) angkatanSelect.addEventListener("change", () => loadSiswaKelas(kelasSelect.value, detailRows, false));
-    if (mapelSelect) mapelSelect.addEventListener("change", () => fillMateriSelect(materiSelect, mapelSelect.value));
+    if (mapelInput) mapelInput.addEventListener("input", () => isiMateriDatalist(mapelInput.value, ""));
+
+    // Validasi langsung: mapel/materi harus dari master data saat field ditinggalkan.
+    function clearFieldErr(name) {
+      const input = form.querySelector(`[name="${name}"]`);
+      if (!input) return;
+      const field = input.closest(".field");
+      if (field) field.classList.remove("invalid");
+      const err = field ? field.querySelector(".error") : null;
+      if (err) err.textContent = "";
+    }
+    if (mapelInput) {
+      mapelInput.addEventListener("input", () => clearFieldErr("mapel"));
+      mapelInput.addEventListener("blur", () => {
+        const val = mapelInput.value.trim();
+        if (val && !mapelAda(val)) setErr("mapel", "Mata pelajaran tidak ada di master data.");
+        else clearFieldErr("mapel");
+      });
+    }
+    if (materiInput) {
+      materiInput.addEventListener("input", () => clearFieldErr("materi"));
+      materiInput.addEventListener("blur", () => {
+        const val = materiInput.value.trim();
+        if (val && !materiAda(mapelInput ? mapelInput.value.trim() : "", val)) {
+          setErr("materi", "Materi tidak ada di master data mapel tersebut.");
+        } else {
+          clearFieldErr("materi");
+        }
+      });
+    }
     if (viewerClose) viewerClose.addEventListener("click", closeViewer);
     if (viewer) viewer.addEventListener("click", (e) => { if (e.target === viewer) closeViewer(); });
     form.addEventListener("submit", submitHandler);
     if (monthSel) monthSel.addEventListener("change", () => { pager.reset(); renderRows(); });
     if (yearSel) yearSel.addEventListener("change", () => { pager.reset(); renderRows(); });
-    if (exportBtn) exportBtn.addEventListener("click", exportNilai);
-    if (filterReset) {
-      filterReset.addEventListener("click", () => {
-        if (monthSel) monthSel.value = "";
-        if (yearSel) yearSel.value = "";
-        pager.reset();
-        renderRows();
+    if (exportBtn) exportBtn.addEventListener("click", openExportModal);
+    if (exportModal) {
+      document.getElementById("nilaiExportClose").addEventListener("click", closeExportModal);
+      document.getElementById("nilaiExportCancel").addEventListener("click", closeExportModal);
+      exportModal.addEventListener("click", (e) => { if (e.target === exportModal) closeExportModal(); });
+      exportMapelInput.addEventListener("input", () => setExportErr("Mapel", ""));
+      exportMapelInput.addEventListener("blur", () => {
+        const val = exportMapelInput.value.trim();
+        if (val && !mapelAda(val)) setExportErr("Mapel", "Mata pelajaran tidak ada di master data.");
+        else setExportErr("Mapel", "");
       });
+      exportSubmit.addEventListener("click", exportNilaiExcel);
     }
 
     loadRows();
@@ -3283,8 +4032,29 @@
     const submitBtn = document.getElementById("daftarHadirSubmit");
     const kelasSelect = document.getElementById("dh_kelas");
     const angkatanSelect = document.getElementById("dh_angkatan");
-    const mapelSelect = document.getElementById("dh_mapel");
-    const materiSelect = document.getElementById("dh_materi");
+    const mapelInput = document.getElementById("dh_mapel");
+    const materiInput = document.getElementById("dh_materi");
+    const mapelListEl = document.getElementById("dh_mapel_list");
+    const materiListEl = document.getElementById("dh_materi_list");
+    // Mapel & Materi berupa input pencarian (datalist), bukan dropdown.
+    function isiMapelDatalist(selected) {
+      if (!mapelListEl) return;
+      const list = mapelMasterCache || [];
+      mapelListEl.innerHTML = list
+        .map((m) => `<option value="${escapeAttr(m.nama)}"></option>`)
+        .join("");
+      if (selected != null) mapelInput.value = selected;
+    }
+    function isiMateriDatalist(mapelNama, selected) {
+      if (!materiListEl) return;
+      const m = (mapelMasterCache || []).find((x) => x.nama === mapelNama);
+      const list = (m && m.materi) || [];
+      materiListEl.innerHTML = list
+        .map((x) => `<option value="${escapeAttr(x.nama)}"></option>`)
+        .join("");
+      if (selected != null) materiInput.value = selected;
+    }
+
     const siswaListEl = document.getElementById("daftarHadirSiswaList");
     const hadirEl = document.getElementById("dhHadir");
     const sakitEl = document.getElementById("dhSakit");
@@ -3296,7 +4066,7 @@
     const viewerClose = document.getElementById("daftarHadirViewerClose");
     const monthSel = document.getElementById("dhMonth");
     const yearSel = document.getElementById("dhYear");
-    const filterReset = document.getElementById("dhFilterReset");
+    const kelasFilterSel = document.getElementById("dhKelas");
     const exportBtn = document.getElementById("btnExportDaftarHadir");
     const pager = createPager("daftarHadirPagination", renderRows);
 
@@ -3480,16 +4250,18 @@
       return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     }
 
-    // ---------- Filter bulan & tahun ----------
+    // ---------- Filter bulan, tahun & kelas ----------
     function getFiltered() {
       const month = monthSel ? monthSel.value : "";
       const year = yearSel ? yearSel.value : "";
-      if (!month && !year) return rows;
+      const kelas = kelasFilterSel ? kelasFilterSel.value : "";
+      if (!month && !year && !kelas) return rows;
       return rows.filter((r) => {
         const m = /^(\d{4})-(\d{2})/.exec(String(r.tanggal || ""));
-        if (!m) return false;
+        if ((month || year) && !m) return false;
         if (year && m[1] !== year) return false;
         if (month && m[2] !== month) return false;
+        if (kelas && String(r.kelas || "") !== kelas) return false;
         return true;
       });
     }
@@ -3505,6 +4277,16 @@
       if (years.includes(cur)) yearSel.value = cur;
     }
 
+    function populateKelasFilter() {
+      if (!kelasFilterSel) return;
+      const cur = kelasFilterSel.value;
+      const kelasList = [...new Set(rows.map((r) => String(r.kelas || "")).filter(Boolean))]
+        .sort((a, b) => a.localeCompare(b, "id", { numeric: true }));
+      kelasFilterSel.innerHTML = '<option value="">Semua Kelas</option>' +
+        kelasList.map((k) => `<option value="${escapeHtml(k)}">${escapeHtml(k)}</option>`).join("");
+      if (kelasList.includes(cur)) kelasFilterSel.value = cur;
+    }
+
     function loadRows() {
       if (!tbody) return;
       fetch("/api/jurnal")
@@ -3513,6 +4295,7 @@
           // Hanya entri yang berasal dari daftar hadir (memiliki detail per siswa)
           rows = ((d && d.data) || []).filter((r) => r.detail);
           populateYears();
+          populateKelasFilter();
           renderRows();
         })
         .catch(() => {
@@ -3523,18 +4306,21 @@
     function renderRows() {
       if (!tbody) return;
       if (!rows.length) {
-        tbody.innerHTML = '<tr><td colspan="8" class="empty-row">Belum ada data daftar hadir.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="9" class="empty-row">Belum ada data daftar hadir.</td></tr>';
         pager.render(0);
         return;
       }
       const list = getFiltered();
       if (!list.length) {
-        tbody.innerHTML = '<tr><td colspan="8" class="empty-row">Tidak ada data pada bulan/tahun terpilih.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="9" class="empty-row">Tidak ada data pada bulan/tahun/kelas terpilih.</td></tr>';
         pager.render(0);
         return;
       }
-      const view = pager.view(list, !!((monthSel && monthSel.value) || (yearSel && yearSel.value)));
-      tbody.innerHTML = view.rows.map((r, i) => `<tr>
+      const view = pager.view(list, !!((monthSel && monthSel.value) || (yearSel && yearSel.value) || (kelasFilterSel && kelasFilterSel.value)));
+      tbody.innerHTML = view.rows.map((r, i) => {
+        // Bedakan entri yang masuk Jurnal dan yang tidak
+        const keJurnal = Number(r.input_jurnal) !== 0;
+        return `<tr class="${keJurnal ? "row-jurnal" : "row-no-jurnal"}">
         <td>${view.offset + i + 1}</td>
         <td>${escapeHtml(formatTanggal(r.tanggal))}</td>
         <td>${escapeHtml(jamRange(r))}</td>
@@ -3542,12 +4328,14 @@
         <td>${escapeHtml(r.mapel)}</td>
         <td>${escapeHtml(r.materi || "-")}</td>
         <td>${percentOf(r).toFixed(1)}%</td>
+        <td><span class="chip ${keJurnal ? "chip-done" : "chip-muted"}">${keJurnal ? "✓ Masuk" : "– Tidak"}</span></td>
         <td class="cell-actions">
           <button class="btn-view" data-view="${r.id}" title="Lihat" aria-label="Lihat">👁️</button>
           <button class="btn-edit" data-edit="${r.id}" title="Edit" aria-label="Edit">✏️</button>
           <button class="btn-delete" data-del="${r.id}" title="Hapus" aria-label="Hapus">🗑️</button>
         </td>
-      </tr>`).join("");
+      </tr>`;
+      }).join("");
       tbody.querySelectorAll("[data-view]").forEach((b) =>
         b.addEventListener("click", () => openViewer(Number(b.dataset.view))));
       tbody.querySelectorAll("[data-edit]").forEach((b) =>
@@ -3591,6 +4379,7 @@
       if (!row) return;
       editingId = id;
       form.reset();
+      form.input_jurnal.checked = Number(row.input_jurnal) !== 0;
       clearErrors();
       form.tanggal.value = row.tanggal || "";
       form.jam_mulai.value = row.jam_mulai || "";
@@ -3606,8 +4395,8 @@
         kelasSelect.value = row.kelas || "";
         return loadMapelMaster();
       }).then(() => {
-        fillMapelSelect(mapelSelect, row.mapel || "");
-        fillMateriSelect(materiSelect, row.mapel || "", row.materi || "");
+        isiMapelDatalist(row.mapel || "");
+        isiMateriDatalist(row.mapel || "", row.materi || "");
         if (angkatanSelect) angkatanSelect.value = "";
         return loadSiswaKelas(row.kelas || "", savedDetail);
       });
@@ -3637,15 +4426,44 @@
       closeForm();
       loadKelas();
       loadMapelMaster().then(() => {
-        fillMapelSelect(mapelSelect);
-        fillMateriSelect(materiSelect, "");
+        isiMapelDatalist("");
+        isiMateriDatalist("", "");
       });
       openForm();
     });
     if (cancelBtn) cancelBtn.addEventListener("click", closeForm);
     if (kelasSelect) kelasSelect.addEventListener("change", () => loadSiswaKelas(kelasSelect.value));
     if (angkatanSelect) angkatanSelect.addEventListener("change", () => loadSiswaKelas(kelasSelect.value, detailRows, false));
-    if (mapelSelect) mapelSelect.addEventListener("change", () => fillMateriSelect(materiSelect, mapelSelect.value));
+    if (mapelInput) mapelInput.addEventListener("input", () => isiMateriDatalist(mapelInput.value, ""));
+
+    // Validasi langsung: mapel/materi harus dari master data saat field ditinggalkan.
+    function clearFieldErr(name) {
+      const input = form.querySelector(`[name="${name}"]`);
+      if (!input) return;
+      const field = input.closest(".field");
+      if (field) field.classList.remove("invalid");
+      const err = field ? field.querySelector(".error") : null;
+      if (err) err.textContent = "";
+    }
+    if (mapelInput) {
+      mapelInput.addEventListener("input", () => clearFieldErr("mapel"));
+      mapelInput.addEventListener("blur", () => {
+        const val = mapelInput.value.trim();
+        if (val && !mapelAda(val)) setErr("mapel", "Mata pelajaran tidak ada di master data.");
+        else clearFieldErr("mapel");
+      });
+    }
+    if (materiInput) {
+      materiInput.addEventListener("input", () => clearFieldErr("materi"));
+      materiInput.addEventListener("blur", () => {
+        const val = materiInput.value.trim();
+        if (val && !materiAda(mapelInput ? mapelInput.value.trim() : "", val)) {
+          setErr("materi", "Materi tidak ada di master data mapel tersebut.");
+        } else {
+          clearFieldErr("materi");
+        }
+      });
+    }
 
     form.addEventListener("submit", async function (e) {
       e.preventDefault();
@@ -3653,13 +4471,23 @@
       const v = (n) => form.querySelector(`[name="${n}"]`).value.trim();
       let ok = true;
       if (!/^\d{4}-\d{2}-\d{2}$/.test(v("tanggal"))) { setErr("tanggal", "Tanggal wajib diisi."); ok = false; }
-      if (!/^\d{2}:\d{2}$/.test(v("jam_mulai"))) { setErr("jam_mulai", "Jam mulai wajib diisi."); ok = false; }
-      if (!/^\d{2}:\d{2}$/.test(v("jam_selesai"))) { setErr("jam_selesai", "Jam selesai wajib diisi."); ok = false; }
-      else if (/^\d{2}:\d{2}$/.test(v("jam_mulai")) && v("jam_selesai") <= v("jam_mulai")) { setErr("jam_selesai", "Jam selesai harus lebih besar dari jam mulai."); ok = false; }
+      const jamMulai = v("jam_mulai");
+      const jamSelesai = v("jam_selesai");
+      if (jamMulai && !/^\d{2}:\d{2}$/.test(jamMulai)) { setErr("jam_mulai", "Format jam tidak valid."); ok = false; }
+      if (jamSelesai && !/^\d{2}:\d{2}$/.test(jamSelesai)) { setErr("jam_selesai", "Format jam tidak valid."); ok = false; }
+      if (/^\d{2}:\d{2}$/.test(jamMulai) && /^\d{2}:\d{2}$/.test(jamSelesai) && jamSelesai <= jamMulai) { setErr("jam_selesai", "Jam selesai harus lebih besar dari jam mulai."); ok = false; }
+      // Jam, mapel, dan materi wajib hanya bila entri dimasukkan ke Jurnal.
+      if (form.input_jurnal.checked) {
+        if (!jamMulai) { setErr("jam_mulai", "Wajib diisi karena input ke Jurnal."); ok = false; }
+        if (!jamSelesai) { setErr("jam_selesai", "Wajib diisi karena input ke Jurnal."); ok = false; }
+        if (!v("mapel")) { setErr("mapel", "Wajib diisi karena input ke Jurnal."); ok = false; }
+        if (!v("materi")) { setErr("materi", "Wajib diisi karena input ke Jurnal."); ok = false; }
+      }
+      // Mapel/materi yang diisi harus berasal dari master data.
+      if (v("mapel") && !mapelAda(v("mapel"))) { setErr("mapel", "Mata pelajaran tidak ada di master data."); ok = false; }
+      if (v("materi") && !materiAda(v("mapel"), v("materi"))) { setErr("materi", "Materi tidak ada di master data mapel tersebut."); ok = false; }
       if (!v("kelas")) { setErr("kelas", "Pilih kelas."); ok = false; }
       if (!v("angkatan")) { setErr("angkatan", "Tahun Angkatan wajib dipilih."); ok = false; }
-      if (!v("mapel")) { setErr("mapel", "Mapel wajib diisi."); ok = false; }
-      if (!v("materi")) { setErr("materi", "Materi wajib diisi."); ok = false; }
       if (!detailRows.length) { setErr("detail", "Pilih kelas agar daftar siswa tampil."); ok = false; }
       if (!ok) return;
 
@@ -3679,6 +4507,7 @@
         evaluasi: v("evaluasi"),
         keterangan: v("keterangan"),
         detail: detailRows.map((d) => ({ siswa_id: d.siswa_id, nama: d.nama, status: d.status })),
+        input_jurnal: form.input_jurnal.checked ? 1 : 0,
       };
 
       submitBtn.disabled = true;
@@ -3707,71 +4536,320 @@
       }
     });
 
-    // ---------- Export Excel ----------
-    function exportExcel() {
-      if (typeof ExcelJS === "undefined") { alert("Library export (ExcelJS) belum termuat."); return; }
-      const list = getFiltered();
-      if (!list.length) { alert("Tidak ada data untuk diexport."); return; }
+    // Tanda wajib mengikuti checkbox "Input ke Jurnal"
+    function syncConditionalRequired() {
+      const on = form.input_jurnal.checked;
+      ["jam_mulai", "jam_selesai", "mapel", "materi"].forEach((n) => {
+        const input = form.querySelector(`[name="${n}"]`);
+        const mark = input && input.closest(".field").querySelector(".req-cond");
+        if (mark) mark.hidden = !on;
+      });
+    }
+    form.input_jurnal.addEventListener("change", syncConditionalRequired);
+    syncConditionalRequired();
+
+    // ---------- Export Excel: rekap kehadiran per siswa (format dokumen) ----------
+    const exportModal = document.getElementById("dhExportModal");
+    const exportMonthSel = document.getElementById("dhExportMonth");
+    const exportYearSel = document.getElementById("dhExportYear");
+    const exportKelasSel = document.getElementById("dhExportKelas");
+    const exportError = document.getElementById("dhExportError");
+    const exportSubmit = document.getElementById("dhExportSubmit");
+
+    function setExportErr(field, msg) {
+      const input = document.getElementById("dhExport" + field);
+      const err = document.getElementById("err_dhExport" + field);
+      if (input && input.closest(".field")) input.closest(".field").classList.toggle("invalid", !!msg);
+      if (err) err.textContent = msg || "";
+    }
+
+    function closeExportModal() {
+      if (!exportModal) return;
+      exportModal.classList.remove("show");
+      exportModal.setAttribute("aria-hidden", "true");
+    }
+
+    async function openExportModal() {
+      if (!exportModal) return;
+      const years = [...new Set(rows
+        .map((r) => (/^(\d{4})/.exec(String(r.tanggal || "")) || [])[1])
+        .filter(Boolean))].sort();
+      exportYearSel.innerHTML = '<option value="">— Pilih Tahun —</option>' +
+        years.map((t) => `<option value="${t}">${t}</option>`).join("");
+      exportMonthSel.value = monthSel ? monthSel.value : "";
+      exportYearSel.value = yearSel && years.includes(yearSel.value)
+        ? yearSel.value
+        : (years.length === 1 ? years[0] : "");
+      try {
+        const res = await fetch("/api/kelas");
+        const list = res.ok ? ((await res.json()).data || []) : [];
+        exportKelasSel.innerHTML = '<option value="">— Pilih Kelas —</option>' +
+          list.map((k) => `<option value="${escapeHtml(k)}">${escapeHtml(k)}</option>`).join("");
+      } catch { /* abaikan */ }
+      ["Month", "Year", "Kelas"].forEach((f) => setExportErr(f, ""));
+      exportError.textContent = "";
+      exportError.classList.remove("show");
+      exportModal.classList.add("show");
+      exportModal.setAttribute("aria-hidden", "false");
+    }
+
+    // Tulis workbook berformat dokumen (kop, tabel rekap, tanda tangan)
+    async function tulisExcelDaftarHadir({ dataRows, tanggalList, month, year, kelas, profil }) {
       const wb = new ExcelJS.Workbook();
-      const ws = wb.addWorksheet("Daftar Hadir");
-      ws.columns = [
-        { header: "No", key: "no", width: 5 },
-        { header: "Tanggal", key: "tanggal", width: 14 },
-        { header: "Jam", key: "jam", width: 16 },
-        { header: "Kelas", key: "kelas", width: 16 },
-        { header: "Mata Pelajaran", key: "mapel", width: 22 },
-        { header: "Materi", key: "materi", width: 24 },
-        { header: "Hadir", key: "hadir", width: 8 },
-        { header: "Sakit", key: "sakit", width: 8 },
-        { header: "Izin", key: "izin", width: 8 },
-        { header: "Alpa", key: "alpa", width: 8 },
-        { header: "Kehadiran%", key: "persen", width: 12 },
+      const ws = wb.addWorksheet("Daftar Hadir", {
+        pageSetup: {
+          paperSize: 9, // A4
+          orientation: "landscape",
+          fitToPage: true,
+          fitToWidth: 1,
+          fitToHeight: 0,
+          margins: { left: 0.4, right: 0.4, top: 0.6, bottom: 0.6, header: 0.3, footer: 0.3 },
+        },
+      });
+      // No, NIS, Nama, satu kolom per tanggal, lalu H I S A % Status
+      const NCOL = 9 + tanggalList.length;
+      const widths = [6, 12, 30, ...tanggalList.map(() => 10), 5, 5, 5, 5, 7, 13];
+      widths.forEach((w, i) => { ws.getColumn(i + 1).width = w; });
+
+      const borderAll = () => ({
+        top: { style: "thin" }, left: { style: "thin" },
+        bottom: { style: "thin" }, right: { style: "thin" },
+      });
+      const mergeText = (rowNum, value, font, height) => {
+        ws.mergeCells(rowNum, 1, rowNum, NCOL);
+        const c = ws.getCell(rowNum, 1);
+        c.value = value;
+        c.font = font;
+        c.alignment = { horizontal: "center", vertical: "middle" };
+        if (height) ws.getRow(rowNum).height = height;
+      };
+
+      // ---- Kop surat ----
+      mergeText(1, "PEMERINTAH PROVINSI KALIMANTAN SELATAN", { bold: true, size: 12 }, 16);
+      mergeText(2, "DINAS PENDIDIKAN DAN KEBUDAYAAN", { bold: true, size: 12 }, 16);
+      mergeText(3, String(profil.sekolah).toUpperCase(), { bold: true, size: 14 }, 20);
+      mergeText(4, String(profil.alamat || ""), { size: 9 }, 14);
+      for (let i = 1; i <= NCOL; i++) ws.getCell(4, i).border = { bottom: { style: "double" } };
+      ws.getRow(5).height = 8;
+
+      // ---- Judul ----
+      const periodeLabel = `${BULAN_ID[Number(month) - 1]} ${year}`;
+      mergeText(7, "DAFTAR HADIR SISWA", { bold: true, size: 13, underline: true }, 20);
+      mergeText(8, `Bulan: ${periodeLabel}${kelas ? " · Kelas: " + kelas : ""}`, { size: 10 }, 16);
+
+      // ---- Header tabel ----
+      const HEADER_ROW = 10;
+      const labelTanggal = (t) => {
+        const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(t);
+        return m ? `${m[3]}/${m[2]}/${m[1]}` : t;
+      };
+      const headers = [
+        "No", "NIS", "Nama Siswa",
+        ...tanggalList.map(labelTanggal),
+        "H", "I", "S", "A", "%", "Status",
       ];
-      list.forEach((r, i) => {
-        ws.addRow({
-          no: i + 1,
-          tanggal: formatTanggal(r.tanggal),
-          jam: jamRange(r),
-          kelas: r.kelas || "",
-          mapel: r.mapel || "",
-          materi: r.materi || "",
-          hadir: Number(r.hadir || 0),
-          sakit: Number(r.sakit || 0),
-          izin: Number(r.izin || 0),
-          alpa: Number(r.alpa || 0),
-          persen: Number(percentOf(r).toFixed(1)),
+      headers.forEach((label, i) => {
+        const c = ws.getCell(HEADER_ROW, i + 1);
+        c.value = label;
+        c.font = { bold: true, size: 9 };
+        c.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+        c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFEEF0FF" } };
+        c.border = borderAll();
+      });
+      ws.getRow(HEADER_ROW).height = 26;
+
+      // ---- Data ----
+      const statusOf = (pct) => pct >= 90 ? "Sangat Baik" : pct >= 80 ? "Baik" : pct >= 70 ? "Cukup" : "Kurang";
+      const statusFill = {
+        "Sangat Baik": "FFE8F7EE", "Baik": "FFEEF0FF",
+        "Cukup": "FFFFF4E0", "Kurang": "FFFDECEC",
+      };
+      let rn = HEADER_ROW + 1;
+      dataRows.forEach((r, idx) => {
+        const row = ws.getRow(rn++);
+        const total = r.H + r.I + r.S + r.A;
+        const pct = total ? (r.H / total) * 100 : 0;
+        const status = statusOf(pct);
+        const nilai = [
+          idx + 1, String(r.nis ?? ""), r.nama || "",
+          ...tanggalList.map((t) => (r.days && r.days.get(t) ? r.days.get(t).join("/") : "")),
+          r.H, r.I, r.S, r.A, Number(pct.toFixed(1)), status,
+        ];
+        nilai.forEach((v, i) => {
+          const c = row.getCell(i + 1);
+          c.value = v;
+          c.border = borderAll();
+          c.font = { size: 9 };
+          c.alignment = { vertical: "middle", horizontal: i === 2 ? "left" : "center" };
+          if (i === 1) c.numFmt = "@"; // NIS tetap teks (nol di depan tidak hilang)
+          if (i === nilai.length - 2) c.numFmt = "0.0";
+          if (i === nilai.length - 1) {
+            c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: statusFill[status] } };
+          }
         });
+        row.height = 16;
       });
-      ws.getRow(1).font = { bold: true };
+      if (!dataRows.length) {
+        ws.mergeCells(rn, 1, rn, NCOL);
+        const c = ws.getCell(rn, 1);
+        c.value = "Tidak ada siswa pada filter ini.";
+        c.alignment = { horizontal: "center" };
+        c.font = { italic: true };
+        rn++;
+      }
 
-      const d = new Date();
-      const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-      wb.xlsx.writeBuffer()
-        .then((buf) => {
-          const blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement("a");
-          a.href = url;
-          a.download = `daftar_hadir_${stamp}.xlsx`;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          URL.revokeObjectURL(url);
-        })
-        .catch(() => alert("Gagal mengexport."));
+      // ---- Tanda tangan ----
+      const sig = rn + 2;
+      const rightFrom = Math.max(NCOL - 3, 5);
+      const block = (row, from, to, value, align, bold) => {
+        ws.mergeCells(row, from, row, to);
+        const c = ws.getCell(row, from);
+        c.value = value;
+        c.font = { size: 10, bold: !!bold };
+        c.alignment = { horizontal: align };
+      };
+      const tglCetak = new Date().toLocaleDateString("id-ID", {
+        day: "numeric", month: "long", year: "numeric",
+      });
+      block(sig, 1, 3, "Mengetahui,", "left");
+      block(sig, rightFrom, NCOL, `Banjarmasin, ${tglCetak}`, "right");
+      block(sig + 1, 1, 3, "Kepala Sekolah", "left");
+      block(sig + 1, rightFrom, NCOL, "Guru Pengajar", "right");
+      for (let i = 2; i <= 4; i++) ws.getRow(sig + i).height = 16;
+      block(sig + 5, 1, 3, profil.nama_kepsek, "left", true);
+      block(sig + 5, rightFrom, NCOL, profil.nama_guru, "right", true);
+      block(sig + 6, 1, 3, `NIP. ${profil.nip_kepsek}`, "left");
+      block(sig + 6, rightFrom, NCOL, `NIP. ${profil.nip}`, "right");
+
+      // ---- Logo sekolah di kop ----
+      try {
+        const logoData = await fetchDataUrl("assets/logo-simp.png");
+        const logoId = wb.addImage({ base64: logoData, extension: "png" });
+        ws.addImage(logoId, { tl: { col: 0.1, row: 0.1 }, ext: { width: 58, height: 58 } });
+      } catch { /* logo opsional */ }
+
+      // ---- Unduh ----
+      const buf = await wb.xlsx.writeBuffer();
+      const blob = new Blob([buf], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `daftar_hadir_${year}-${month}${kelas ? "_" + kelas.replace(/[^\w]+/g, "_") : ""}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
     }
 
-    if (monthSel) monthSel.addEventListener("change", () => { pager.reset(); renderRows(); });
-    if (yearSel) yearSel.addEventListener("change", () => { pager.reset(); renderRows(); });
-    if (filterReset) {
-      filterReset.addEventListener("click", () => {
-        if (monthSel) monthSel.value = "";
-        if (yearSel) yearSel.value = "";
-        pager.reset();
-        renderRows();
-      });
+    async function exportRekapExcel() {
+      if (typeof ExcelJS === "undefined") {
+        alert("Library export (ExcelJS) belum termuat. Muat ulang halaman.");
+        return;
+      }
+      const month = exportMonthSel.value;
+      const year = exportYearSel.value;
+      const kelas = exportKelasSel.value;
+      exportError.textContent = "";
+      exportError.classList.remove("show");
+      ["Month", "Year", "Kelas"].forEach((f) => setExportErr(f, ""));
+      let ok = true;
+      if (!month) { setExportErr("Month", "Bulan wajib dipilih."); ok = false; }
+      if (!year) { setExportErr("Year", "Tahun wajib dipilih."); ok = false; }
+      if (!kelas) { setExportErr("Kelas", "Kelas wajib dipilih."); ok = false; }
+      if (!ok) {
+        exportError.textContent = "Lengkapi bulan, tahun, dan kelas terlebih dahulu.";
+        exportError.classList.add("show");
+        return;
+      }
+
+      exportSubmit.disabled = true;
+      try {
+        const profil = await ambilProfilPdf();
+        if (!profil) return;
+
+        const [sRes, jRes] = await Promise.all([fetch("/api/siswa"), fetch("/api/jurnal")]);
+        if (sRes.status === 401 || jRes.status === 401) { location.replace("/"); return; }
+        const siswa = ((await sRes.json()).data) || [];
+        const jurnal = ((await jRes.json()).data) || [];
+
+        // Agregasi status kehadiran per siswa per tanggal pada periode terpilih
+        const per = new Map();
+        jurnal.forEach((j) => {
+          const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(j.tanggal || ""));
+          if (!m || m[1] !== year || m[2] !== month) return;
+          if (kelas && String(j.kelas || "").trim() !== kelas) return;
+          const tgl = `${m[1]}-${m[2]}-${m[3]}`;
+          let detail = [];
+          try { detail = j.detail ? JSON.parse(j.detail) : []; } catch { detail = []; }
+          detail.forEach((d) => {
+            const key = d.siswa_id != null
+              ? "id:" + d.siswa_id
+              : "nm:" + String(d.nama || "").trim().toLowerCase();
+            let a = per.get(key);
+            if (!a) { a = { nama: d.nama || "", days: new Map(), H: 0, I: 0, S: 0, A: 0 }; per.set(key, a); }
+            const st = ["H", "S", "I", "A"].includes(d.status) ? d.status : "H";
+            a[st]++;
+            if (!a.days.has(tgl)) a.days.set(tgl, []);
+            const arr = a.days.get(tgl);
+            if (!arr.includes(st)) arr.push(st);
+          });
+        });
+
+        // Daftar tanggal (kolom tabel) dari data pada periode terpilih
+        const tanggalSet = new Set();
+        per.forEach((a) => a.days.forEach((_, t) => tanggalSet.add(t)));
+        const tanggalList = [...tanggalSet].sort();
+
+        const used = new Set();
+        const dataRows = [];
+        siswa
+          .filter((s) => !kelas || String(s.kelas || "").trim() === kelas)
+          .sort((a, b) => String(a.kelas || "").localeCompare(String(b.kelas || ""), "id")
+            || String(a.nama || "").localeCompare(String(b.nama || ""), "id", { sensitivity: "base" }))
+          .forEach((s) => {
+            const kId = "id:" + s.id;
+            const kNm = "nm:" + String(s.nama || "").trim().toLowerCase();
+            const a = per.get(kId) || per.get(kNm) || { days: new Map(), H: 0, I: 0, S: 0, A: 0 };
+            if (per.has(kId)) used.add(kId);
+            if (per.has(kNm)) used.add(kNm);
+            dataRows.push({ nis: s.nis, nama: s.nama, days: a.days, H: a.H, I: a.I, S: a.S, A: a.A });
+          });
+        // Entri kehadiran milik siswa yang sudah tidak ada di master data
+        per.forEach((a, key) => {
+          if (!used.has(key)) {
+            dataRows.push({ nis: "-", nama: a.nama || "(tidak dikenal)", days: a.days, H: a.H, I: a.I, S: a.S, A: a.A });
+          }
+        });
+
+        await tulisExcelDaftarHadir({ dataRows, tanggalList, month, year, kelas, profil });
+        closeExportModal();
+      } catch (err) {
+        console.error(err);
+        exportError.textContent = "Gagal membuat file Excel. Coba lagi.";
+        exportError.classList.add("show");
+      } finally {
+        exportSubmit.disabled = false;
+      }
     }
-    if (exportBtn) exportBtn.addEventListener("click", exportExcel);
+
+
+    // Filter bulan/tahun/kelas langsung diterapkan saat pilihan berubah.
+    function applyFilter() {
+      pager.reset();
+      renderRows();
+    }
+    [monthSel, yearSel, kelasFilterSel].forEach((sel) => {
+      if (sel) sel.addEventListener("change", applyFilter);
+    });
+    if (exportBtn) exportBtn.addEventListener("click", openExportModal);
+    if (exportModal) {
+      document.getElementById("dhExportClose").addEventListener("click", closeExportModal);
+      document.getElementById("dhExportCancel").addEventListener("click", closeExportModal);
+      exportModal.addEventListener("click", (e) => { if (e.target === exportModal) closeExportModal(); });
+      exportSubmit.addEventListener("click", exportRekapExcel);
+    }
 
     if (viewerClose) viewerClose.addEventListener("click", closeViewer);
     if (viewer) viewer.addEventListener("click", (e) => { if (e.target === viewer) closeViewer(); });
@@ -3803,8 +4881,6 @@
     // ---------- Filter bulan & tahun ----------
     const monthSel = document.getElementById("jurnalMonth");
     const yearSel = document.getElementById("jurnalYear");
-    const filterReset = document.getElementById("jurnalFilterReset");
-    const exportBtn = document.getElementById("btnExportJurnal");
 
     function getFilteredRows() {
       const month = monthSel ? monthSel.value : "";
@@ -3837,16 +4913,9 @@
       renderJurnalPage();
     }
 
-    if (monthSel) monthSel.addEventListener("change", () => { pager.reset(); applyFilter(); });
-    if (yearSel) yearSel.addEventListener("change", () => { pager.reset(); applyFilter(); });
-    if (filterReset) {
-      filterReset.addEventListener("click", function () {
-        if (monthSel) monthSel.value = "";
-        if (yearSel) yearSel.value = "";
-        pager.reset();
-        applyFilter();
-      });
-    }
+    // Filter bulan/tahun langsung diterapkan saat pilihan berubah.
+    if (monthSel) monthSel.addEventListener("change", applyFilter);
+    if (yearSel) yearSel.addEventListener("change", applyFilter);
 
     // ---------- Export ke Excel (.xlsx via ExcelJS) ----------
 
@@ -3858,32 +4927,33 @@
       return `${r.jam_mulai} - ${r.jam_selesai}`;
     }
 
-    function exportJurnal() {
-      if (typeof ExcelJS === "undefined") { alert("Library export (ExcelJS) belum termuat."); return; }
-      const rows = getFilteredRows(); // sesuai filter/search aktif; jika kosong, semua data
-      if (!rows.length) {
-        alert("Tidak ada data jurnal untuk diexport.");
-        return;
-      }
-      const wb = new ExcelJS.Workbook();
-      const ws = wb.addWorksheet("Jurnal");
-      ws.columns = [
-        { header: "No", key: "no", width: 5 },
-        { header: "Tanggal", key: "tanggal", width: 14 },
-        { header: "Jam", key: "jam", width: 16 },
-        { header: "Kelas", key: "kelas", width: 16 },
-        { header: "Mapel", key: "mapel", width: 22 },
-        { header: "Materi", key: "materi", width: 32 },
-        { header: "Hadir", key: "hadir", width: 8 },
-        { header: "Sakit", key: "sakit", width: 8 },
-        { header: "Izin", key: "izin", width: 8 },
-        { header: "Alpa", key: "alpa", width: 8 },
-        { header: "Tugas", key: "tugas", width: 22 },
-        { header: "Evaluasi", key: "evaluasi", width: 22 },
-        { header: "Keterangan", key: "keterangan", width: 32 },
-      ];
-      rows.forEach((r, i) => {
-        ws.addRow({
+    // Export PDF Jurnal (format dokumen resmi yang sama dengan Foto KBM)
+    const pdfBtn = document.getElementById("btnExportJurnalPdf");
+    async function exportJurnalPdf() {
+      const rows = getFilteredRows();
+      await exportPdfTabel({
+        judul: "JURNAL HARIAN PEMBELAJARAN",
+        filePrefix: "jurnal",
+        periode: periodeDariFilter(
+          document.getElementById("jurnalMonth"),
+          document.getElementById("jurnalYear")
+        ),
+        kolom: [
+          { label: "No", key: "no", weight: 3, align: "center" },
+          { label: "Tanggal", key: "tanggal", weight: 8 },
+          { label: "Jam", key: "jam", weight: 8 },
+          { label: "Kelas", key: "kelas", weight: 6 },
+          { label: "Mapel", key: "mapel", weight: 10 },
+          { label: "Materi", key: "materi", weight: 16 },
+          { label: "H", key: "hadir", weight: 3, align: "center" },
+          { label: "S", key: "sakit", weight: 3, align: "center" },
+          { label: "I", key: "izin", weight: 3, align: "center" },
+          { label: "A", key: "alpa", weight: 3, align: "center" },
+          { label: "Tugas", key: "tugas", weight: 12 },
+          { label: "Evaluasi", key: "evaluasi", weight: 12 },
+          { label: "Keterangan", key: "keterangan", weight: 16 },
+        ],
+        baris: rows.map((r, i) => ({
           no: i + 1,
           tanggal: formatTanggal(r.tanggal),
           jam: formatJamRange(r),
@@ -3897,30 +4967,10 @@
           tugas: r.tugas || "",
           evaluasi: r.evaluasi || "",
           keterangan: r.keterangan || "",
-        });
+        })),
       });
-      ws.getRow(1).font = { bold: true };
-
-      const d = new Date();
-      const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-      wb.xlsx.writeBuffer()
-        .then((buf) => {
-          const blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement("a");
-          a.href = url;
-          a.download = `jurnal_${stamp}.xlsx`;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          URL.revokeObjectURL(url);
-        })
-        .catch(() => alert("Gagal mengexport."));
     }
-
-    if (exportBtn) {
-      exportBtn.addEventListener("click", exportJurnal);
-    }
+    if (pdfBtn) pdfBtn.addEventListener("click", exportJurnalPdf);
 
     // ---------- Dropdown Kelas dari master data siswa ----------
     const kelasSelect = document.getElementById("j_kelas");
@@ -4098,7 +5148,8 @@
         const res = await fetch("/api/jurnal");
         if (res.status === 401) { location.replace("/"); return; }
         const data = await res.json();
-        const rows = data.data || [];
+        // Entri daftar hadir yang tidak dicentang "Input ke Jurnal" tidak ditampilkan di sini.
+        const rows = (data.data || []).filter((r) => Number(r.input_jurnal) !== 0);
 
         jurnalRows = rows;
         populateYears();
@@ -4494,10 +5545,141 @@
     loadUsers();
   }
 
+  // ---------- Profil pengguna ----------
+  function initProfile() {
+    const form = document.getElementById("profileForm");
+    if (!form) return;
+    const statusChip = document.getElementById("profileStatus");
+    const hint = document.getElementById("profileHint");
+    const formError = document.getElementById("profileFormError");
+    const submitBtn = document.getElementById("profileSubmit");
+    const editBtn = document.getElementById("profileEdit");
+    const cancelBtn = document.getElementById("profileCancel");
+    const fields = ["sekolah", "nama_guru", "nip", "nama_kepsek", "nip_kepsek", "alamat"];
+    const labels = {
+      sekolah: "Sekolah",
+      nama_guru: "Nama Guru",
+      nip: "NIP/NIPPPK",
+      nama_kepsek: "Nama KepSek",
+      nip_kepsek: "NIP KepSek",
+      alamat: "Alamat",
+    };
+
+    let hasProfile = false;
+
+    function setMode(mode) {
+      const locked = mode === "view";
+      fields.forEach((n) => { form.elements[n].disabled = locked; });
+      submitBtn.hidden = locked;
+      editBtn.hidden = mode !== "view";
+      cancelBtn.hidden = mode !== "edit";
+      statusChip.hidden = !hasProfile;
+      hint.textContent = hasProfile
+        ? "Data profil sudah tersimpan. Klik Edit untuk mengubah."
+        : "Data profil hanya dapat diisi satu kali. Setelah tersimpan, gunakan tombol Edit untuk mengubahnya.";
+      submitBtn.textContent = mode === "edit" ? "Simpan Perubahan" : "Simpan Profil";
+    }
+
+    function fill(row) {
+      fields.forEach((n) => { form.elements[n].value = row[n] || ""; });
+    }
+
+    function clearErrors() {
+      form.querySelectorAll(".field.invalid").forEach((f) => f.classList.remove("invalid"));
+      form.querySelectorAll(".error").forEach((el) => (el.textContent = ""));
+      formError.textContent = "";
+      formError.classList.remove("show");
+    }
+
+    function setFieldError(name, msg) {
+      const input = form.querySelector(`[name="${name}"]`);
+      if (!input) return;
+      const field = input.closest(".field");
+      field.classList.add("invalid");
+      const err = field.querySelector(".error");
+      if (err) err.textContent = msg;
+    }
+
+    function validate() {
+      clearErrors();
+      let ok = true;
+      fields.forEach((n) => {
+        if (!form.elements[n].value.trim()) {
+          setFieldError(n, labels[n] + " wajib diisi.");
+          ok = false;
+        }
+      });
+      return ok;
+    }
+
+    editBtn.addEventListener("click", () => setMode("edit"));
+    cancelBtn.addEventListener("click", () => loadProfile());
+
+    form.addEventListener("submit", async function (e) {
+      e.preventDefault();
+      if (!validate()) return;
+
+      submitBtn.disabled = true;
+      const payload = {};
+      fields.forEach((n) => { payload[n] = form.elements[n].value.trim(); });
+
+      try {
+        const res = await fetch("/api/profile", {
+          method: hasProfile ? "PUT" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (res.status === 401) { location.replace("/"); return; }
+        const data = await res.json().catch(() => ({}));
+
+        if (res.ok && data.ok) {
+          hasProfile = true;
+          fill(data.data || payload);
+          setMode("view");
+          return;
+        }
+        if (data.fieldErrors) {
+          Object.entries(data.fieldErrors).forEach(([k, msg]) => setFieldError(k, msg));
+        }
+        formError.textContent = data.message || "Gagal menyimpan profil. Coba lagi.";
+        formError.classList.add("show");
+      } catch {
+        formError.textContent = "Tidak dapat terhubung ke server.";
+        formError.classList.add("show");
+      } finally {
+        submitBtn.disabled = false;
+      }
+    });
+
+    async function loadProfile() {
+      clearErrors();
+      try {
+        const res = await fetch("/api/profile");
+        if (res.status === 401) { location.replace("/"); return; }
+        const data = await res.json();
+        if (data.data) {
+          hasProfile = true;
+          fill(data.data);
+          setMode("view");
+        } else {
+          hasProfile = false;
+          form.reset();
+          setMode("create");
+        }
+      } catch {
+        formError.textContent = "Gagal memuat profil.";
+        formError.classList.add("show");
+      }
+    }
+
+    loadProfile();
+  }
+
   // ---------- Init ----------
   (async function init() {
     if (await loadSession()) {
       if (isAdmin()) initUsers();
+      initProfile();
       navigate();
     }
   })();

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Dashboard — Administrasi Guru</title>
+  <title>Administrasi Guru App</title>
   <link rel="stylesheet" href="style.css" />
   <link rel="stylesheet" href="dashboard.css" />
 </head>
@@ -21,6 +21,7 @@
         </div>
         <div class="topbar-actions">
           <a class="btn-settings" href="#/pengaturan" id="settingsBtn">⚙️ Pengaturan</a>
+          <a class="btn-settings" href="#/profil" id="profileBtn">👤 Profil</a>
           <button class="btn-logout" id="logoutBtn">Keluar</button>
         </div>
       </div>
@@ -79,8 +80,7 @@
               <select id="jurnalYear" aria-label="Pilih tahun">
                 <option value="">Semua Tahun</option>
               </select>
-              <button type="button" class="btn-secondary" id="jurnalFilterReset">✖ Reset</button>
-              <button type="button" class="btn-secondary" id="btnExportJurnal">⬇️ Export Excel</button>
+              <button type="button" class="btn-secondary" id="btnExportJurnalPdf">⬇️ Export PDF</button>
             </div>
             <div class="table-wrap">
               <table class="data-table">
@@ -135,7 +135,10 @@
               <select id="dhYear" aria-label="Pilih tahun">
                 <option value="">Semua Tahun</option>
               </select>
-              <button type="button" class="btn-secondary" id="dhFilterReset">✖ Reset</button>
+              <label for="dhKelas">Kelas</label>
+              <select id="dhKelas" aria-label="Pilih kelas">
+                <option value="">Semua Kelas</option>
+              </select>
               <button type="button" class="btn-secondary" id="btnExportDaftarHadir">⬇️ Export Excel</button>
               <button type="button" class="btn-secondary" id="btnAddDaftarHadir">+ Tambah</button>
             </div>
@@ -166,30 +169,28 @@
 
                 <div class="field-row">
                   <div class="field">
-                    <label for="dh_jam_mulai">Jam Mulai <span class="req">*</span></label>
-                    <input type="time" id="dh_jam_mulai" name="jam_mulai" required />
+                    <label for="dh_jam_mulai">Jam Mulai <span class="req req-cond" hidden>*</span></label>
+                    <input type="time" id="dh_jam_mulai" name="jam_mulai" />
                     <span class="error" id="err_dh_jam_mulai"></span>
                   </div>
                   <div class="field">
-                    <label for="dh_jam_selesai">Jam Selesai <span class="req">*</span></label>
-                    <input type="time" id="dh_jam_selesai" name="jam_selesai" required />
+                    <label for="dh_jam_selesai">Jam Selesai <span class="req req-cond" hidden>*</span></label>
+                    <input type="time" id="dh_jam_selesai" name="jam_selesai" />
                     <span class="error" id="err_dh_jam_selesai"></span>
                   </div>
                 </div>
 
                 <div class="field-row">
                   <div class="field">
-                    <label for="dh_mapel">Mata Pelajaran <span class="req">*</span></label>
-                    <select id="dh_mapel" name="mapel" required>
-                      <option value="">— Pilih Mapel —</option>
-                    </select>
+                    <label for="dh_mapel">Mata Pelajaran <span class="req req-cond" hidden>*</span></label>
+                    <input type="text" id="dh_mapel" name="mapel" list="dh_mapel_list" placeholder="Ketik untuk mencari mapel..." autocomplete="off" />
+                    <datalist id="dh_mapel_list"></datalist>
                     <span class="error" id="err_dh_mapel"></span>
                   </div>
                   <div class="field">
-                    <label for="dh_materi">Materi <span class="req">*</span></label>
-                    <select id="dh_materi" name="materi" required>
-                      <option value="">— Pilih Materi —</option>
-                    </select>
+                    <label for="dh_materi">Materi <span class="req req-cond" hidden>*</span></label>
+                    <input type="text" id="dh_materi" name="materi" list="dh_materi_list" placeholder="Ketik untuk mencari materi..." autocomplete="off" />
+                    <datalist id="dh_materi_list"></datalist>
                     <span class="error" id="err_dh_materi"></span>
                   </div>
                 </div>
@@ -229,6 +230,11 @@
 
                 <div class="modal-error" id="daftarHadirFormError" role="alert"></div>
 
+                <label class="check-field" for="dh_input_jurnal">
+                  <input type="checkbox" id="dh_input_jurnal" name="input_jurnal" checked />
+                  <span>Input ke Jurnal</span>
+                </label>
+
                 <div class="modal-actions">
                   <button type="button" class="btn-secondary" id="daftarHadirCancel">Batal</button>
                   <button type="submit" class="btn-primary" id="daftarHadirSubmit">Simpan</button>
@@ -246,11 +252,12 @@
                     <th>Mata Pelajaran</th>
                     <th>Materi</th>
                     <th>Kehadiran%</th>
+                    <th>Jurnal</th>
                     <th>Aksi</th>
                   </tr>
                 </thead>
                 <tbody id="daftarHadirBody">
-                  <tr><td colspan="8" class="empty-row">Memuat data...</td></tr>
+                  <tr><td colspan="9" class="empty-row">Memuat data...</td></tr>
                 </tbody>
               </table>
             </div>
@@ -282,7 +289,6 @@
               <select id="nilaiYear" aria-label="Pilih tahun">
                 <option value="">Semua Tahun</option>
               </select>
-              <button type="button" class="btn-secondary" id="nilaiFilterReset">✖ Reset</button>
               <button type="button" class="btn-secondary" id="btnExportNilai">⬇️ Export Excel</button>
               <button type="button" class="btn-secondary" id="btnAddNilai">+ Tambah</button>
             </div>
@@ -314,16 +320,14 @@
                 <div class="field-row">
                   <div class="field">
                     <label for="n_mapel">Mata Pelajaran <span class="req">*</span></label>
-                    <select id="n_mapel" name="mapel" required>
-                      <option value="">— Pilih Mapel —</option>
-                    </select>
+                    <input type="text" id="n_mapel" name="mapel" list="n_mapel_list" placeholder="Ketik untuk mencari mapel..." autocomplete="off" />
+                    <datalist id="n_mapel_list"></datalist>
                     <span class="error" id="err_n_mapel"></span>
                   </div>
                   <div class="field">
                     <label for="n_materi">Materi <span class="req">*</span></label>
-                    <select id="n_materi" name="materi" required>
-                      <option value="">— Pilih Materi —</option>
-                    </select>
+                    <input type="text" id="n_materi" name="materi" list="n_materi_list" placeholder="Ketik untuk mencari materi..." autocomplete="off" />
+                    <datalist id="n_materi_list"></datalist>
                     <span class="error" id="err_n_materi"></span>
                   </div>
                 </div>
@@ -408,9 +412,70 @@
               <select id="fotoYear" aria-label="Pilih tahun">
                 <option value="">Semua Tahun</option>
               </select>
-              <button type="button" class="btn-secondary" id="fotoFilterReset">✖ Reset</button>
-              <button type="button" class="btn-secondary" id="btnExportFoto">⬇️ Export Excel</button>
+              <button type="button" class="btn-secondary" id="btnExportFotoPdf">⬇️ Export PDF</button>
               <button type="button" class="btn-secondary" id="btnAddFoto">+ Tambah Foto</button>
+            </div>
+            <div class="inline-form" id="fotoFormWrap" aria-hidden="true">
+              <form id="fotoForm" class="modal-body inline-form-body" novalidate>
+                <h3 id="fotoFormTitle" style="margin:0;font-size:16px;">Input Foto KBM</h3>
+                <div class="field">
+                  <label for="f_foto">Foto <span class="req">*</span></label>
+                  <input type="file" id="f_foto" name="foto" accept="image/*" />
+                  <small style="display:block;color:var(--muted);font-size:12px;margin-top:4px;">Maksimal 1 MB. Foto akan dikompres otomatis.</small>
+                  <img id="fotoPreview" class="foto-preview" style="display:none;" alt="Pratinjau foto" />
+                  <span class="error" id="err_foto"></span>
+                </div>
+                <div class="field-row three">
+                  <div class="field">
+                    <label for="f_tanggal">Tanggal <span class="req">*</span></label>
+                    <input type="date" id="f_tanggal" name="tanggal" />
+                    <span class="error" id="err_tanggal"></span>
+                  </div>
+                  <div class="field">
+                    <label for="f_kelas">Kelas <span class="req">*</span></label>
+                    <select id="f_kelas" name="kelas">
+                      <option value="">— Pilih Kelas —</option>
+                    </select>
+                    <span class="error" id="err_kelas"></span>
+                  </div>
+                  <div class="field">
+                    <label for="f_angkatan">Tahun Angkatan <span class="req">*</span></label>
+                    <select id="f_angkatan" name="angkatan">
+                      <option value="">— Pilih Angkatan —</option>
+                    </select>
+                    <span class="error" id="err_angkatan"></span>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="f_mapel">Mata Pelajaran <span class="req">*</span></label>
+                  <select id="f_mapel" name="mapel">
+                    <option value="">— Pilih Mapel —</option>
+                  </select>
+                  <span class="error" id="err_mapel"></span>
+                </div>
+                <div class="field">
+                  <label for="f_materi">Materi <span class="req">*</span></label>
+                  <select id="f_materi" name="materi">
+                    <option value="">— Pilih Materi —</option>
+                  </select>
+                  <span class="error" id="err_materi"></span>
+                </div>
+                <div class="field">
+                  <label for="f_kegiatan">Kegiatan <span class="req">*</span></label>
+                  <input type="text" id="f_kegiatan" name="kegiatan" maxlength="200" placeholder="Kegiatan" />
+                  <span class="error" id="err_kegiatan"></span>
+                </div>
+                <div class="field">
+                  <label for="f_keterangan">Keterangan</label>
+                  <textarea id="f_keterangan" name="keterangan" maxlength="500" rows="3" placeholder="Keterangan"></textarea>
+                  <span class="error" id="err_keterangan"></span>
+                </div>
+                <div class="modal-error" id="fotoFormError" role="alert"></div>
+                <div class="modal-actions">
+                  <button type="button" class="btn-secondary" id="fotoCancel">Batal</button>
+                  <button type="submit" class="btn-primary" id="fotoSubmit">Simpan</button>
+                </div>
+              </form>
             </div>
             <div class="foto-grid" id="fotoGrid">
               <p class="foto-empty">Memuat foto...</p>
@@ -432,11 +497,129 @@
                 <option value="Rujukan BK">Rujukan BK</option>
                 <option value="Panggilan Orang Tua">Panggilan Orang Tua</option>
               </select>
-              <label for="penSearch">Cari</label>
-              <input type="search" id="penSearch" placeholder="Nama / permasalahan" />
-              <button type="button" class="btn-secondary" id="penFilterReset">✖ Reset</button>
-              <button type="button" class="btn-secondary" id="btnExportPenanganan">⬇️ Export Excel</button>
+              <label for="penMonth">Bulan</label>
+              <select id="penMonth" aria-label="Pilih bulan">
+                <option value="">Semua Bulan</option>
+                <option value="01">Januari</option>
+                <option value="02">Februari</option>
+                <option value="03">Maret</option>
+                <option value="04">April</option>
+                <option value="05">Mei</option>
+                <option value="06">Juni</option>
+                <option value="07">Juli</option>
+                <option value="08">Agustus</option>
+                <option value="09">September</option>
+                <option value="10">Oktober</option>
+                <option value="11">November</option>
+                <option value="12">Desember</option>
+              </select>
+              <label for="penYear">Tahun</label>
+              <select id="penYear" aria-label="Pilih tahun">
+                <option value="">Semua Tahun</option>
+              </select>
+              <button type="button" class="btn-secondary" id="btnExportPenangananPdf">⬇️ Export PDF</button>
               <button type="button" class="btn-secondary" id="btnAddPenanganan">+ Tambah</button>
+            </div>
+            <div class="inline-form" id="penangananFormWrap" aria-hidden="true">
+              <form id="penangananForm" class="modal-body inline-form-body" novalidate>
+                <h3 id="penangananModalTitle" style="margin:0;font-size:16px;">Tambah Penanganan</h3>
+                <div class="field">
+                  <label for="p_siswa">Nama Siswa <span class="req">*</span> <small style="color:var(--muted);font-weight:400;">(bisa lebih dari satu)</small></label>
+                  <div class="autocomplete">
+                    <input type="text" id="p_siswa" name="siswa_id" placeholder="Ketik nama / NIS siswa…" autocomplete="off" required />
+                    <div class="autocomplete-list" id="p_siswaList" role="listbox" aria-label="Daftar siswa"></div>
+                  </div>
+                  <div class="siswa-chips" id="p_siswaChips"></div>
+                  <span class="error" id="err_p_siswa_id"></span>
+                </div>
+
+                <div class="field">
+                  <label for="p_kelas">Kelas</label>
+                  <input type="text" id="p_kelas" name="kelas" readonly placeholder="Terisi otomatis dari siswa" />
+                  <span class="error" id="err_p_kelas"></span>
+                </div>
+
+                <div class="field-row">
+                  <div class="field">
+                    <label for="p_tanggal">Tanggal <span class="req">*</span></label>
+                    <input type="date" id="p_tanggal" name="tanggal" required />
+                    <span class="error" id="err_p_tanggal"></span>
+                  </div>
+                  <div class="field">
+                    <label for="p_batas">Batas Waktu</label>
+                    <input type="date" id="p_batas" name="batas_waktu" />
+                    <span class="error" id="err_p_batas"></span>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="p_aspek">Aspek</label>
+                  <input type="text" id="p_aspek" name="aspek" maxlength="200" placeholder="Contoh: Kedisiplinan, Sosial, Akademik" />
+                  <span class="error" id="err_p_aspek"></span>
+                </div>
+
+                <div class="field">
+                  <label for="p_permasalahan">Permasalahan <span class="req">*</span></label>
+                  <textarea id="p_permasalahan" name="permasalahan" rows="3" maxlength="500" placeholder="Uraian permasalahan" required></textarea>
+                  <span class="error" id="err_p_permasalahan"></span>
+                </div>
+
+                <div class="field">
+                  <label for="p_arahan">Arahan</label>
+                  <textarea id="p_arahan" name="arahan" rows="3" maxlength="500" placeholder="Arahan / tindak lanjut"></textarea>
+                  <span class="error" id="err_p_arahan"></span>
+                </div>
+
+                <div class="field-row">
+                  <div class="field">
+                    <label for="p_status">Status <span class="req">*</span></label>
+                    <select id="p_status" name="status" required>
+                      <option value="Selesai">Selesai</option>
+                      <option value="Pemantauan" selected>Pemantauan</option>
+                      <option value="Eskalasi Wali Kelas">Eskalasi Wali Kelas</option>
+                      <option value="Rujukan BK">Rujukan BK</option>
+                      <option value="Panggilan Orang Tua">Panggilan Orang Tua</option>
+                    </select>
+                    <span class="error" id="err_p_status"></span>
+                  </div>
+                  <div class="field">
+                    <label for="p_koordinasi">Koordinasi Lanjutan</label>
+                    <select id="p_koordinasi" name="koordinasi">
+                      <option value="">— Pilih —</option>
+                      <option value="Mandiri">Mandiri</option>
+                      <option value="Wali Kelas">Wali Kelas</option>
+                      <option value="Guru BK">Guru BK</option>
+                      <option value="Orang Tua">Orang Tua</option>
+                      <option value="Waka Kesiswaan">Waka Kesiswaan</option>
+                    </select>
+                    <span class="error" id="err_p_koordinasi"></span>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="p_keterangan">Keterangan</label>
+                  <textarea id="p_keterangan" name="keterangan" rows="2" maxlength="500" placeholder="Keterangan tambahan"></textarea>
+                  <span class="error" id="err_p_keterangan"></span>
+                </div>
+
+                <div class="field">
+                  <label for="p_foto">Foto <small style="color:var(--muted);font-weight:400;">(opsional)</small></label>
+                  <input type="file" id="p_foto" name="foto" accept="image/*" />
+                  <small style="display:block;color:var(--muted);font-size:12px;margin-top:4px;">Maksimal 1 MB. Foto dikompres otomatis.</small>
+                  <img id="p_fotoPreview" class="foto-preview" style="display:none;" alt="Pratinjau foto" />
+                  <label id="p_fotoRemoveWrap" class="check-field" hidden>
+                    <input type="checkbox" id="p_fotoRemove" /> Hapus foto saat menyimpan
+                  </label>
+                  <span class="error" id="err_p_foto"></span>
+                </div>
+
+                <div class="modal-error" id="penangananFormError" role="alert"></div>
+
+                <div class="modal-actions">
+                  <button type="button" class="btn-secondary" id="penangananCancel">Batal</button>
+                  <button type="submit" class="btn-primary" id="penangananSubmit">Simpan</button>
+                </div>
+              </form>
             </div>
             <div class="table-wrap">
               <table class="data-table">
@@ -497,8 +680,7 @@
               <select id="rekapAngkatan" aria-label="Pilih tahun angkatan">
                 <option value="">Semua Angkatan</option>
               </select>
-              <button type="button" class="btn-secondary" id="rekapFilterReset">✖ Reset</button>
-              <button type="button" class="btn-secondary" id="btnExportRekap" style="margin-left:auto;">⬇️ Export Excel</button>
+              <button type="button" class="btn-secondary" id="btnExportRekapPdf">⬇️ Export PDF</button>
             </div>
             <div class="table-wrap">
               <table class="data-table">
@@ -553,9 +735,60 @@
               <select id="bpYear" aria-label="Pilih tahun">
                 <option value="">Semua Tahun</option>
               </select>
-              <button type="button" class="btn-secondary" id="bpFilterReset">✖ Reset</button>
-              <button type="button" class="btn-secondary" id="btnExportBudaya">⬇️ Export Excel</button>
+              <button type="button" class="btn-secondary" id="btnExportBudayaPdf">⬇️ Export PDF</button>
               <button type="button" class="btn-secondary" id="btnAddBudaya">+ Tambah</button>
+            </div>
+            <div class="inline-form" id="budayaFormWrap" aria-hidden="true">
+              <form id="budayaForm" class="modal-body inline-form-body" novalidate>
+                <h3 id="budayaModalTitle" style="margin:0;font-size:16px;">Tambah Budaya Positif</h3>
+                <div class="field-row three">
+                  <div class="field">
+                    <label for="bp_tanggal">Tanggal <span class="req">*</span></label>
+                    <input type="date" id="bp_tanggal" name="tanggal" required />
+                    <span class="error" id="err_bp_tanggal"></span>
+                  </div>
+                  <div class="field">
+                    <label for="bp_kelas">Kelas <span class="req">*</span></label>
+                    <select id="bp_kelas" name="kelas" required>
+                      <option value="">— Pilih Kelas —</option>
+                    </select>
+                    <span class="error" id="err_bp_kelas"></span>
+                  </div>
+                  <div class="field">
+                    <label for="bp_angkatan">Tahun Angkatan <span class="req">*</span></label>
+                    <select id="bp_angkatan" name="angkatan" required>
+                      <option value="">— Pilih Angkatan —</option>
+                    </select>
+                    <span class="error" id="err_bp_angkatan"></span>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="bp_kegiatan">Kegiatan <span class="req">*</span></label>
+                  <input type="text" id="bp_kegiatan" name="kegiatan" maxlength="300" placeholder="Nama kegiatan" required />
+                  <span class="error" id="err_bp_kegiatan"></span>
+                </div>
+
+                <div class="field">
+                  <label for="bp_keterangan">Keterangan</label>
+                  <textarea id="bp_keterangan" name="keterangan" rows="3" maxlength="500" placeholder="Keterangan"></textarea>
+                  <span class="error" id="err_bp_keterangan"></span>
+                </div>
+
+                <div class="field">
+                  <label for="bp_foto">Foto <span class="req">*</span> <small style="color:var(--muted);font-weight:400;">(maks 1 MB)</small></label>
+                  <input type="file" id="bp_foto" name="foto" accept="image/*" required />
+                  <img id="bp_fotoPreview" class="foto-preview" style="display:none;" alt="Pratinjau foto" />
+                  <span class="error" id="err_bp_foto"></span>
+                </div>
+
+                <div class="modal-error" id="budayaFormError" role="alert"></div>
+
+                <div class="modal-actions">
+                  <button type="button" class="btn-secondary" id="budayaCancel">Batal</button>
+                  <button type="submit" class="btn-primary" id="budayaSubmit">Simpan</button>
+                </div>
+              </form>
             </div>
             <div class="foto-grid" id="budayaGrid">
               <p class="foto-empty">Memuat data...</p>
@@ -625,7 +858,7 @@
               <input type="search" id="mapelSearchInput" placeholder="Cari mapel..." autocomplete="off" />
               <button type="button" class="btn-secondary" id="mapelSearchClear">✖ Reset</button>
               <button type="button" class="btn-secondary" id="btnImportMapel">⬆️ Upload CSV</button>
-              <button type="button" class="btn-secondary" id="btnAddMapel" style="margin-left:auto;">+ Tambah Mapel</button>
+              <button type="button" class="btn-secondary" id="btnAddMapel">+ Tambah Mapel</button>
             </div>
             <div class="table-wrap">
               <table class="data-table">
@@ -670,6 +903,60 @@
               </table>
             </div>
             <div class="pagination" id="usersPagination" aria-label="Navigasi halaman"></div>
+          </div>
+        </section>
+
+        <!-- Profil -->
+        <section class="page" id="page-profil">
+          <div class="panel">
+            <div class="panel-header">
+              <span class="chip chip-done" id="profileStatus" hidden>Sudah diisi</span>
+            </div>
+            <form id="profileForm" class="modal-body profile-form" novalidate>
+              <div class="field-row">
+                <div class="field">
+                  <label for="pr_sekolah">Sekolah <span class="req">*</span></label>
+                  <input type="text" id="pr_sekolah" name="sekolah" maxlength="200" autocomplete="organization" required />
+                  <span class="error"></span>
+                </div>
+                <div class="field">
+                  <label for="pr_nama_guru">Nama Guru <span class="req">*</span></label>
+                  <input type="text" id="pr_nama_guru" name="nama_guru" maxlength="100" autocomplete="name" required />
+                  <span class="error"></span>
+                </div>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="pr_nip">NIP/NIPPPK <span class="req">*</span></label>
+                  <input type="text" id="pr_nip" name="nip" maxlength="50" required />
+                  <span class="error"></span>
+                </div>
+                <div class="field">
+                  <label for="pr_nama_kepsek">Nama KepSek <span class="req">*</span></label>
+                  <input type="text" id="pr_nama_kepsek" name="nama_kepsek" maxlength="100" required />
+                  <span class="error"></span>
+                </div>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="pr_nip_kepsek">NIP KepSek <span class="req">*</span></label>
+                  <input type="text" id="pr_nip_kepsek" name="nip_kepsek" maxlength="50" required />
+                  <span class="error"></span>
+                </div>
+              </div>
+              <div class="field">
+                <label for="pr_alamat">Alamat <span class="req">*</span></label>
+                <textarea id="pr_alamat" name="alamat" rows="3" maxlength="500" required></textarea>
+                <span class="error"></span>
+              </div>
+              <div class="modal-error" id="profileFormError" role="alert"></div>
+              <p class="form-hint" id="profileHint">Data profil hanya dapat diisi satu kali. Setelah tersimpan, gunakan tombol Edit untuk mengubahnya.</p>
+              <div class="modal-actions">
+                <button type="button" class="btn-secondary" id="profileCancel" hidden>Batal</button>
+                <button type="button" class="btn-secondary" id="profileEdit" hidden>✏️ Edit</button>
+                <button type="submit" class="btn-primary" id="profileSubmit">Simpan Profil</button>
+              </div>
+            </form>
           </div>
         </section>
       </div>
@@ -829,74 +1116,6 @@
     </div>
   </div>
 
-  <!-- Modal Tambah/Edit Foto KBM -->
-  <div class="modal-overlay" id="fotoModal" aria-hidden="true">
-    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="fotoModalTitle">
-      <div class="modal-header">
-        <h3 id="fotoModalTitle">Tambah Foto</h3>
-        <button type="button" class="modal-close" id="fotoModalClose" aria-label="Tutup">×</button>
-      </div>
-      <form id="fotoForm" class="modal-body" novalidate>
-        <div class="field">
-          <label for="f_foto">Foto <span class="req">*</span></label>
-          <input type="file" id="f_foto" name="foto" accept="image/*" />
-          <small style="display:block;color:var(--muted);font-size:12px;margin-top:4px;">Maksimal 1 MB. Foto akan dikompres otomatis.</small>
-          <img id="fotoPreview" class="foto-preview" style="display:none;" alt="Pratinjau foto" />
-          <span class="error" id="err_foto"></span>
-        </div>
-        <div class="field-row three">
-          <div class="field">
-            <label for="f_tanggal">Tanggal <span class="req">*</span></label>
-            <input type="date" id="f_tanggal" name="tanggal" />
-            <span class="error" id="err_tanggal"></span>
-          </div>
-          <div class="field">
-            <label for="f_kelas">Kelas <span class="req">*</span></label>
-            <select id="f_kelas" name="kelas">
-              <option value="">— Pilih Kelas —</option>
-            </select>
-            <span class="error" id="err_kelas"></span>
-          </div>
-          <div class="field">
-            <label for="f_angkatan">Tahun Angkatan <span class="req">*</span></label>
-            <select id="f_angkatan" name="angkatan">
-              <option value="">— Pilih Angkatan —</option>
-            </select>
-            <span class="error" id="err_angkatan"></span>
-          </div>
-        </div>
-        <div class="field">
-          <label for="f_mapel">Mata Pelajaran <span class="req">*</span></label>
-          <select id="f_mapel" name="mapel">
-            <option value="">— Pilih Mapel —</option>
-          </select>
-          <span class="error" id="err_mapel"></span>
-        </div>
-        <div class="field">
-          <label for="f_materi">Materi <span class="req">*</span></label>
-          <select id="f_materi" name="materi">
-            <option value="">— Pilih Materi —</option>
-          </select>
-          <span class="error" id="err_materi"></span>
-        </div>
-        <div class="field">
-          <label for="f_kegiatan">Kegiatan <span class="req">*</span></label>
-          <input type="text" id="f_kegiatan" name="kegiatan" maxlength="200" placeholder="Kegiatan" />
-          <span class="error" id="err_kegiatan"></span>
-        </div>
-        <div class="field">
-          <label for="f_keterangan">Keterangan</label>
-          <textarea id="f_keterangan" name="keterangan" maxlength="500" rows="3" placeholder="Keterangan"></textarea>
-          <span class="error" id="err_keterangan"></span>
-        </div>
-        <div class="modal-error" id="fotoFormError" role="alert"></div>
-        <div class="modal-actions">
-          <button type="button" class="btn-secondary" id="fotoCancel">Batal</button>
-          <button type="submit" class="btn-primary" id="fotoSubmit">Simpan</button>
-        </div>
-      </form>
-    </div>
-  </div>
 
   <!-- Popup lihat detail foto -->
   <div class="modal-overlay" id="fotoViewer" aria-hidden="true">
@@ -1042,171 +1261,8 @@
     </div>
   </div>
 
-  <!-- Modal Tambah/Edit Penanganan (Guru Wali) -->
-  <div class="modal-overlay" id="penangananModal" aria-hidden="true">
-    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="penangananModalTitle">
-      <div class="modal-header">
-        <h3 id="penangananModalTitle">Tambah Penanganan</h3>
-        <button type="button" class="modal-close" id="penangananModalClose" aria-label="Tutup">×</button>
-      </div>
-      <form id="penangananForm" class="modal-body" novalidate>
-        <div class="field">
-          <label for="p_siswa">Nama Siswa <span class="req">*</span></label>
-          <div class="autocomplete">
-            <input type="text" id="p_siswa" name="siswa_id" placeholder="Ketik nama / NIS siswa…" autocomplete="off" required />
-            <div class="autocomplete-list" id="p_siswaList" role="listbox" aria-label="Daftar siswa"></div>
-          </div>
-          <span class="error" id="err_p_siswa"></span>
-        </div>
 
-        <div class="field">
-          <label for="p_kelas">Kelas</label>
-          <input type="text" id="p_kelas" name="kelas" readonly placeholder="Terisi otomatis dari siswa" />
-          <span class="error" id="err_p_kelas"></span>
-        </div>
 
-        <div class="field-row">
-          <div class="field">
-            <label for="p_tanggal">Tanggal <span class="req">*</span></label>
-            <input type="date" id="p_tanggal" name="tanggal" required />
-            <span class="error" id="err_p_tanggal"></span>
-          </div>
-          <div class="field">
-            <label for="p_batas">Batas Waktu</label>
-            <input type="date" id="p_batas" name="batas_waktu" />
-            <span class="error" id="err_p_batas"></span>
-          </div>
-        </div>
-
-        <div class="field">
-          <label for="p_aspek">Aspek</label>
-          <input type="text" id="p_aspek" name="aspek" maxlength="200" placeholder="Contoh: Kedisiplinan, Sosial, Akademik" />
-          <span class="error" id="err_p_aspek"></span>
-        </div>
-
-        <div class="field">
-          <label for="p_permasalahan">Permasalahan <span class="req">*</span></label>
-          <textarea id="p_permasalahan" name="permasalahan" rows="3" maxlength="500" placeholder="Uraian permasalahan" required></textarea>
-          <span class="error" id="err_p_permasalahan"></span>
-        </div>
-
-        <div class="field">
-          <label for="p_arahan">Arahan</label>
-          <textarea id="p_arahan" name="arahan" rows="3" maxlength="500" placeholder="Arahan / tindak lanjut"></textarea>
-          <span class="error" id="err_p_arahan"></span>
-        </div>
-
-        <div class="field-row">
-          <div class="field">
-            <label for="p_status">Status <span class="req">*</span></label>
-            <select id="p_status" name="status" required>
-              <option value="Selesai">Selesai</option>
-              <option value="Pemantauan" selected>Pemantauan</option>
-              <option value="Eskalasi Wali Kelas">Eskalasi Wali Kelas</option>
-              <option value="Rujukan BK">Rujukan BK</option>
-              <option value="Panggilan Orang Tua">Panggilan Orang Tua</option>
-            </select>
-            <span class="error" id="err_p_status"></span>
-          </div>
-          <div class="field">
-            <label for="p_koordinasi">Koordinasi Lanjutan</label>
-            <select id="p_koordinasi" name="koordinasi">
-              <option value="">— Pilih —</option>
-              <option value="Mandiri">Mandiri</option>
-              <option value="Wali Kelas">Wali Kelas</option>
-              <option value="Guru BK">Guru BK</option>
-              <option value="Orang Tua">Orang Tua</option>
-              <option value="Waka Kesiswaan">Waka Kesiswaan</option>
-            </select>
-            <span class="error" id="err_p_koordinasi"></span>
-          </div>
-        </div>
-
-        <div class="field">
-          <label for="p_keterangan">Keterangan</label>
-          <textarea id="p_keterangan" name="keterangan" rows="2" maxlength="500" placeholder="Keterangan tambahan"></textarea>
-          <span class="error" id="err_p_keterangan"></span>
-        </div>
-
-        <div class="field">
-          <label for="p_foto">Foto <small style="color:var(--muted);font-weight:400;">(opsional)</small></label>
-          <input type="file" id="p_foto" name="foto" accept="image/*" />
-          <small style="display:block;color:var(--muted);font-size:12px;margin-top:4px;">Maksimal 1 MB. Foto dikompres otomatis.</small>
-          <img id="p_fotoPreview" class="foto-preview" style="display:none;" alt="Pratinjau foto" />
-          <label id="p_fotoRemoveWrap" style="display:none;align-items:center;gap:6px;font-size:13px;cursor:pointer;">
-            <input type="checkbox" id="p_fotoRemove" /> Hapus foto saat menyimpan
-          </label>
-          <span class="error" id="err_p_foto"></span>
-        </div>
-
-        <div class="modal-error" id="penangananFormError" role="alert"></div>
-
-        <div class="modal-actions">
-          <button type="button" class="btn-secondary" id="penangananCancel">Batal</button>
-          <button type="submit" class="btn-primary" id="penangananSubmit">Simpan</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- Modal Tambah/Edit Budaya Positif -->
-  <div class="modal-overlay" id="budayaModal" aria-hidden="true">
-    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="budayaModalTitle">
-      <div class="modal-header">
-        <h3 id="budayaModalTitle">Tambah Budaya Positif</h3>
-        <button type="button" class="modal-close" id="budayaModalClose" aria-label="Tutup">×</button>
-      </div>
-      <form id="budayaForm" class="modal-body" novalidate>
-        <div class="field-row three">
-          <div class="field">
-            <label for="bp_tanggal">Tanggal <span class="req">*</span></label>
-            <input type="date" id="bp_tanggal" name="tanggal" required />
-            <span class="error" id="err_bp_tanggal"></span>
-          </div>
-          <div class="field">
-            <label for="bp_kelas">Kelas <span class="req">*</span></label>
-            <select id="bp_kelas" name="kelas" required>
-              <option value="">— Pilih Kelas —</option>
-            </select>
-            <span class="error" id="err_bp_kelas"></span>
-          </div>
-          <div class="field">
-            <label for="bp_angkatan">Tahun Angkatan <span class="req">*</span></label>
-            <select id="bp_angkatan" name="angkatan" required>
-              <option value="">— Pilih Angkatan —</option>
-            </select>
-            <span class="error" id="err_bp_angkatan"></span>
-          </div>
-        </div>
-
-        <div class="field">
-          <label for="bp_kegiatan">Kegiatan <span class="req">*</span></label>
-          <input type="text" id="bp_kegiatan" name="kegiatan" maxlength="300" placeholder="Nama kegiatan" required />
-          <span class="error" id="err_bp_kegiatan"></span>
-        </div>
-
-        <div class="field">
-          <label for="bp_keterangan">Keterangan</label>
-          <textarea id="bp_keterangan" name="keterangan" rows="3" maxlength="500" placeholder="Keterangan"></textarea>
-          <span class="error" id="err_bp_keterangan"></span>
-        </div>
-
-        <div class="field">
-          <label for="bp_foto">Foto <span class="req">*</span> <small style="color:var(--muted);font-weight:400;">(maks 1 MB)</small></label>
-          <input type="file" id="bp_foto" name="foto" accept="image/*" required />
-          <img id="bp_fotoPreview" class="foto-preview" style="display:none;" alt="Pratinjau foto" />
-          <span class="error" id="err_bp_foto"></span>
-        </div>
-
-        <div class="modal-error" id="budayaFormError" role="alert"></div>
-
-        <div class="modal-actions">
-          <button type="button" class="btn-secondary" id="budayaCancel">Batal</button>
-          <button type="submit" class="btn-primary" id="budayaSubmit">Simpan</button>
-        </div>
-      </form>
-    </div>
-  </div>
 
   <!-- Popup detail Budaya Positif -->
   <div class="modal-overlay" id="budayaViewer" aria-hidden="true">
@@ -1319,7 +1375,118 @@
     </div>
   </div>
 
+  <!-- Modal Export Excel Daftar Hadir -->
+  <div class="modal-overlay" id="dhExportModal" aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="dhExportTitle">
+      <div class="modal-header">
+        <h3 id="dhExportTitle">Export Excel Daftar Hadir</h3>
+        <button type="button" class="modal-close" id="dhExportClose" aria-label="Tutup">×</button>
+      </div>
+      <div class="modal-body">
+        <p class="form-hint" style="margin:0;">Pilih periode data kehadiran yang akan diexport.</p>
+        <div class="field-row three">
+          <div class="field">
+            <label for="dhExportMonth">Bulan <span class="req">*</span></label>
+            <select id="dhExportMonth">
+              <option value="">— Pilih Bulan —</option>
+              <option value="01">Januari</option>
+              <option value="02">Februari</option>
+              <option value="03">Maret</option>
+              <option value="04">April</option>
+              <option value="05">Mei</option>
+              <option value="06">Juni</option>
+              <option value="07">Juli</option>
+              <option value="08">Agustus</option>
+              <option value="09">September</option>
+              <option value="10">Oktober</option>
+              <option value="11">November</option>
+              <option value="12">Desember</option>
+            </select>
+            <span class="error" id="err_dhExportMonth"></span>
+          </div>
+          <div class="field">
+            <label for="dhExportYear">Tahun <span class="req">*</span></label>
+            <select id="dhExportYear"></select>
+            <span class="error" id="err_dhExportYear"></span>
+          </div>
+          <div class="field">
+            <label for="dhExportKelas">Kelas <span class="req">*</span></label>
+            <select id="dhExportKelas">
+              <option value="">— Pilih Kelas —</option>
+            </select>
+            <span class="error" id="err_dhExportKelas"></span>
+          </div>
+        </div>
+        <div class="modal-error" id="dhExportError" role="alert"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" id="dhExportCancel">Batal</button>
+          <button type="button" class="btn-primary" id="dhExportSubmit">Export Excel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Export Excel Nilai -->
+  <div class="modal-overlay" id="nilaiExportModal" aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="nilaiExportTitle">
+      <div class="modal-header">
+        <h3 id="nilaiExportTitle">Export Excel Nilai</h3>
+        <button type="button" class="modal-close" id="nilaiExportClose" aria-label="Tutup">×</button>
+      </div>
+      <div class="modal-body">
+        <p class="form-hint" style="margin:0;">Pilih filter data nilai yang akan diexport.</p>
+        <div class="field-row three">
+          <div class="field">
+            <label for="nilaiExportMonth">Bulan <span class="req">*</span></label>
+            <select id="nilaiExportMonth">
+              <option value="">— Pilih Bulan —</option>
+              <option value="01">Januari</option>
+              <option value="02">Februari</option>
+              <option value="03">Maret</option>
+              <option value="04">April</option>
+              <option value="05">Mei</option>
+              <option value="06">Juni</option>
+              <option value="07">Juli</option>
+              <option value="08">Agustus</option>
+              <option value="09">September</option>
+              <option value="10">Oktober</option>
+              <option value="11">November</option>
+              <option value="12">Desember</option>
+            </select>
+            <span class="error" id="err_nilaiExportMonth"></span>
+          </div>
+          <div class="field">
+            <label for="nilaiExportYear">Tahun <span class="req">*</span></label>
+            <select id="nilaiExportYear"></select>
+            <span class="error" id="err_nilaiExportYear"></span>
+          </div>
+          <div class="field">
+            <label for="nilaiExportKelas">Kelas <span class="req">*</span></label>
+            <select id="nilaiExportKelas">
+              <option value="">— Pilih Kelas —</option>
+            </select>
+            <span class="error" id="err_nilaiExportKelas"></span>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="nilaiExportMapel">Mata Pelajaran <span class="req">*</span></label>
+            <input type="text" id="nilaiExportMapel" list="nilaiExportMapelList" placeholder="Ketik untuk mencari mapel..." autocomplete="off" />
+            <datalist id="nilaiExportMapelList"></datalist>
+            <span class="error" id="err_nilaiExportMapel"></span>
+          </div>
+        </div>
+        <div class="modal-error" id="nilaiExportError" role="alert"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" id="nilaiExportCancel">Batal</button>
+          <button type="button" class="btn-primary" id="nilaiExportSubmit">Export Excel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script src="assets/vendor/exceljs.min.js"></script>
+  <script src="assets/vendor/jspdf.umd.min.js"></script>
   <script src="dashboard.js"></script>
 </body>
 </html>

@@ -161,6 +161,13 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         conn.execute_batch("ALTER TABLE jurnal ADD COLUMN detail TEXT")?;
     }
 
+    // Migrasi: penanda apakah entri daftar hadir juga masuk ke halaman Jurnal
+    if !columns(conn, "jurnal")?.iter().any(|c| c == "input_jurnal") {
+        conn.execute_batch(
+            "ALTER TABLE jurnal ADD COLUMN input_jurnal INTEGER NOT NULL DEFAULT 1",
+        )?;
+    }
+
     conn.execute_batch("CREATE INDEX IF NOT EXISTS idx_jurnal_user ON jurnal(user_id)")?;
 
     // Tabel master data mata pelajaran
@@ -304,6 +311,11 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         "#,
     )?;
 
+    // Migrasi: kolom detail (JSON daftar siswa per catatan penanganan)
+    if !columns(conn, "penanganan")?.iter().any(|c| c == "detail") {
+        conn.execute_batch("ALTER TABLE penanganan ADD COLUMN detail TEXT")?;
+    }
+
     // Tabel Budaya Positif (per user, satu foto per baris)
     conn.execute_batch(
         r#"
@@ -357,6 +369,25 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
             conn.execute_batch(&format!("ALTER TABLE {tabel} ADD COLUMN angkatan TEXT"))?;
         }
     }
+
+    // Tabel profil pengguna (satu profil per user: user_id UNIQUE)
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS profiles (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL UNIQUE,
+          sekolah TEXT NOT NULL,
+          nama_guru TEXT NOT NULL,
+          nip TEXT NOT NULL,
+          nama_kepsek TEXT NOT NULL,
+          nip_kepsek TEXT NOT NULL,
+          alamat TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+        "#,
+    )?;
 
     Ok(())
 }

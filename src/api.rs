@@ -56,6 +56,10 @@ pub fn router(state: Shared) -> Router {
         .route("/api/nilai/{id}", put(nilai_update).delete(nilai_delete))
         .route("/api/users", get(users_list).post(users_create))
         .route("/api/users/{id}", put(users_update).delete(users_delete))
+        .route(
+            "/api/profile",
+            get(profile_get).post(profile_create).put(profile_update),
+        )
         .fallback(crate::static_files::serve)
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
         .layer(axum::middleware::from_fn(
@@ -384,6 +388,7 @@ struct JurnalParsed {
     evaluasi: String,
     keterangan: String,
     detail: Option<String>,
+    input_jurnal: i64,
 }
 
 fn parse_jurnal(body: &Value) -> (JurnalParsed, Map<String, Value>) {
@@ -398,15 +403,18 @@ fn parse_jurnal(body: &Value) -> (JurnalParsed, Map<String, Value>) {
     let keterangan = get_str(body, "keterangan");
 
     let mut errors = Map::new();
+    // 1 = entri juga masuk ke halaman Jurnal. Bila 0, jam/mapel/materi tidak wajib.
+    let input_jurnal = if int_value(body.get("input_jurnal")) == Some(0) { 0 } else { 1 };
     if !is_date(&tanggal) {
         errors.insert("tanggal".into(), json!("Tanggal wajib diisi (format YYYY-MM-DD)."));
     }
-    if !is_time(&jam_mulai) {
-        errors.insert("jam_mulai".into(), json!("Jam mulai wajib diisi (format HH:MM)."));
+    if !jam_mulai.is_empty() && !is_time(&jam_mulai) {
+        errors.insert("jam_mulai".into(), json!("Format jam mulai harus HH:MM."));
     }
-    if !is_time(&jam_selesai) {
-        errors.insert("jam_selesai".into(), json!("Jam selesai wajib diisi (format HH:MM)."));
-    } else if is_time(&jam_mulai) && jam_selesai <= jam_mulai {
+    if !jam_selesai.is_empty() && !is_time(&jam_selesai) {
+        errors.insert("jam_selesai".into(), json!("Format jam selesai harus HH:MM."));
+    }
+    if is_time(&jam_mulai) && is_time(&jam_selesai) && jam_selesai <= jam_mulai {
         errors.insert(
             "jam_selesai".into(),
             json!("Jam selesai harus lebih besar dari jam mulai."),
@@ -415,11 +423,25 @@ fn parse_jurnal(body: &Value) -> (JurnalParsed, Map<String, Value>) {
     if kelas.is_empty() || char_len(&kelas) > 50 {
         errors.insert("kelas".into(), json!("Kelas wajib dipilih."));
     }
-    if mapel.is_empty() || char_len(&mapel) > 100 {
-        errors.insert("mapel".into(), json!("Mapel wajib diisi, maks 100 karakter."));
+    if char_len(&mapel) > 100 {
+        errors.insert("mapel".into(), json!("Mapel maks 100 karakter."));
     }
-    if materi.is_empty() || char_len(&materi) > 300 {
-        errors.insert("materi".into(), json!("Materi wajib diisi, maks 300 karakter."));
+    if char_len(&materi) > 300 {
+        errors.insert("materi".into(), json!("Materi maks 300 karakter."));
+    }
+    if input_jurnal == 1 {
+        if jam_mulai.is_empty() {
+            errors.insert("jam_mulai".into(), json!("Jam mulai wajib diisi jika input ke Jurnal."));
+        }
+        if jam_selesai.is_empty() {
+            errors.insert("jam_selesai".into(), json!("Jam selesai wajib diisi jika input ke Jurnal."));
+        }
+        if mapel.is_empty() {
+            errors.insert("mapel".into(), json!("Mapel wajib diisi jika input ke Jurnal."));
+        }
+        if materi.is_empty() {
+            errors.insert("materi".into(), json!("Materi wajib diisi jika input ke Jurnal."));
+        }
     }
     for (key, label) in [("hadir", "Hadir"), ("sakit", "Sakit"), ("izin", "Izin"), ("alpa", "Alpa")] {
         match int_value(body.get(key)) {
@@ -482,6 +504,8 @@ fn parse_jurnal(body: &Value) -> (JurnalParsed, Map<String, Value>) {
             evaluasi,
             keterangan,
             detail,
+            // 1 = entri daftar hadir juga tampil di halaman Jurnal (default).
+            input_jurnal,
         },
         errors,
     )
@@ -513,11 +537,31 @@ async fn jurnal_create(
     if !errors.is_empty() {
         return Ok(field_errors(&errors));
     }
+    // Entri yang TIDAK masuk Jurnal tidak boleh memakai tanggal yang sudah dipakai
+    // entri non-Jurnal lain di kelas yang sama.
+    if p.input_jurnal == 0 {
+        let dup: Option<i64> = db
+            .query_row(
+                "SELECT id FROM jurnal WHERE user_id = ? AND tanggal = ? AND kelas = ? AND input_jurnal = 0 LIMIT 1",
+                params![user.id, p.tanggal, p.kelas],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|_| server_error())?;
+        if dup.is_some() {
+            let mut errors = Map::new();
+            errors.insert(
+                "tanggal".into(),
+                json!("Tanggal sudah terinput di database. Gunakan tanggal lain."),
+            );
+            return Ok(field_errors(&errors));
+        }
+    }
     db.execute(
-        "INSERT INTO jurnal (user_id, tanggal, jam_mulai, jam_selesai, kelas, mapel, materi, hadir, sakit, izin, alpa, tugas, evaluasi, keterangan, detail)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO jurnal (user_id, tanggal, jam_mulai, jam_selesai, kelas, mapel, materi, hadir, sakit, izin, alpa, tugas, evaluasi, keterangan, detail, input_jurnal)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         params![user.id, p.tanggal, p.jam_mulai, p.jam_selesai, p.kelas, p.mapel, p.materi,
-                p.hadir, p.sakit, p.izin, p.alpa, p.tugas, p.evaluasi, p.keterangan, p.detail],
+                p.hadir, p.sakit, p.izin, p.alpa, p.tugas, p.evaluasi, p.keterangan, p.detail, p.input_jurnal],
     )
     .map_err(|_| server_error())?;
     let id = db.last_insert_rowid();
@@ -555,12 +599,32 @@ async fn jurnal_update(
     if !errors.is_empty() {
         return Ok(field_errors(&errors));
     }
+    // Sama seperti saat tambah: entri non-Jurnal tidak boleh memakai tanggal
+    // yang sudah dipakai entri non-Jurnal lain di kelas yang sama.
+    if p.input_jurnal == 0 {
+        let dup: Option<i64> = db
+            .query_row(
+                "SELECT id FROM jurnal WHERE user_id = ? AND tanggal = ? AND kelas = ? AND input_jurnal = 0 AND id != ? LIMIT 1",
+                params![user.id, p.tanggal, p.kelas, id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|_| server_error())?;
+        if dup.is_some() {
+            let mut errors = Map::new();
+            errors.insert(
+                "tanggal".into(),
+                json!("Tanggal sudah terinput di database. Gunakan tanggal lain."),
+            );
+            return Ok(field_errors(&errors));
+        }
+    }
     db.execute(
         "UPDATE jurnal
-         SET tanggal = ?, jam_mulai = ?, jam_selesai = ?, kelas = ?, mapel = ?, materi = ?, hadir = ?, sakit = ?, izin = ?, alpa = ?, tugas = ?, evaluasi = ?, keterangan = ?, detail = COALESCE(?, detail)
+         SET tanggal = ?, jam_mulai = ?, jam_selesai = ?, kelas = ?, mapel = ?, materi = ?, hadir = ?, sakit = ?, izin = ?, alpa = ?, tugas = ?, evaluasi = ?, keterangan = ?, detail = COALESCE(?, detail), input_jurnal = ?
          WHERE id = ? AND user_id = ?",
         params![p.tanggal, p.jam_mulai, p.jam_selesai, p.kelas, p.mapel, p.materi,
-                p.hadir, p.sakit, p.izin, p.alpa, p.tugas, p.evaluasi, p.keterangan, p.detail, id, user.id],
+                p.hadir, p.sakit, p.izin, p.alpa, p.tugas, p.evaluasi, p.keterangan, p.detail, p.input_jurnal, id, user.id],
     )
     .map_err(|_| server_error())?;
     let updated: Option<Value> = one_json(
@@ -1407,6 +1471,35 @@ fn parse_penanganan(body: &Value) -> (PenangananParsed, Map<String, Value>) {
     )
 }
 
+// Daftar id siswa dari body: `siswa_ids` (banyak) atau `siswa_id` (tunggal).
+fn siswa_ids_from_body(body: &Value) -> Vec<i64> {
+    body.get("siswa_ids")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_i64).collect())
+        .unwrap_or_default()
+}
+
+// Ringkasan untuk kolom lama (siswa_id, nama, kelas) + detail JSON semua siswa.
+fn ringkas_siswa(students: &[(i64, String, String)]) -> (i64, String, String, Value) {
+    let (first_id, first_nama) = students
+        .first()
+        .map(|(id, nama, _)| (*id, nama.clone()))
+        .unwrap_or((0, String::new()));
+    let mut kelas: Vec<&str> = Vec::new();
+    for (_, _, k) in students {
+        if !k.is_empty() && !kelas.contains(&k.as_str()) {
+            kelas.push(k.as_str());
+        }
+    }
+    let detail = Value::Array(
+        students
+            .iter()
+            .map(|(id, nama, k)| json!({ "siswa_id": id, "nama": nama, "kelas": k }))
+            .collect(),
+    );
+    (first_id, first_nama, kelas.join(", "), detail)
+}
+
 async fn penanganan_list(State(st): State<Shared>, headers: HeaderMap) -> ApiResult {
     let db = st.db.lock().unwrap();
     let user = require_user(&db, &headers)?;
@@ -1426,23 +1519,46 @@ async fn penanganan_create(
 ) -> ApiResult {
     let db = st.db.lock().unwrap();
     let user = require_user(&db, &headers)?;
-    let Some(body) = body_ok(body) else {
+    let Some(mut body) = body_ok(body) else {
         return Ok(invalid_data());
     };
+    // Satu catatan boleh berisi lebih dari satu siswa (siswa_ids); siswa_id
+    // tunggal tetap didukung untuk klien lama.
+    let siswa_ids = siswa_ids_from_body(&body);
+    if let Some(first) = siswa_ids.first() {
+        body["siswa_id"] = json!(first); // agar validasi parse_penanganan lolos
+    }
     let (p, mut errors) = parse_penanganan(&body);
-    let siswa: Option<(String, String)> = if errors.contains_key("siswa_id") {
-        None
-    } else {
-        db.query_row("SELECT nama, kelas FROM siswa WHERE id = ?", [p.siswa_id], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
-        .optional()
-        .map_err(|_| server_error())?
-    };
-    let Some((nama, kelas)) = siswa else {
-        errors.insert("siswa_id".into(), json!("Siswa tidak ditemukan."));
-        return Ok(field_errors(&errors));
-    };
+    let mut students: Vec<(i64, String, String)> = Vec::new();
+    if !siswa_ids.is_empty() {
+        for sid in &siswa_ids {
+            let found = db
+                .query_row("SELECT nama, kelas FROM siswa WHERE id = ?", [sid], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .optional()
+                .map_err(|_| server_error())?;
+            match found {
+                Some((nama, kelas)) => students.push((*sid, nama, kelas)),
+                None => {
+                    errors.insert("siswa_id".into(), json!("Siswa tidak ditemukan."));
+                }
+            }
+        }
+    } else if !errors.contains_key("siswa_id") {
+        let siswa: Option<(String, String)> = db
+            .query_row("SELECT nama, kelas FROM siswa WHERE id = ?", [p.siswa_id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()
+            .map_err(|_| server_error())?;
+        match siswa {
+            Some((nama, kelas)) => students.push((p.siswa_id, nama, kelas)),
+            None => {
+                errors.insert("siswa_id".into(), json!("Siswa tidak ditemukan."));
+            }
+        }
+    }
     if !errors.is_empty() {
         return Ok(field_errors(&errors));
     }
@@ -1457,10 +1573,12 @@ async fn penanganan_create(
         }
     }
 
+    // Satu baris per catatan; semua siswa disimpan di kolom detail (JSON).
+    let (siswa_id, nama, kelas, detail) = ringkas_siswa(&students);
     db.execute(
-        "INSERT INTO penanganan (user_id, tanggal, siswa_id, nama, kelas, aspek, permasalahan, arahan, batas_waktu, status, koordinasi, keterangan, file)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        params![user.id, p.tanggal, p.siswa_id, nama, kelas, p.aspek, p.permasalahan, p.arahan,
+        "INSERT INTO penanganan (user_id, tanggal, siswa_id, nama, kelas, detail, aspek, permasalahan, arahan, batas_waktu, status, koordinasi, keterangan, file)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        params![user.id, p.tanggal, siswa_id, nama, kelas, detail.to_string(), p.aspek, p.permasalahan, p.arahan,
                 p.batas_waktu, p.status, p.koordinasi, p.keterangan, file],
     )
     .map_err(|_| server_error())?;
@@ -1490,7 +1608,7 @@ async fn penanganan_update(
         .optional()
         .map_err(|_| server_error())?
         .flatten();
-    let Some(body) = body_ok(body) else {
+    let Some(mut body) = body_ok(body) else {
         return Ok(invalid_data());
     };
     // Pastikan baris ada (file boleh NULL)
@@ -1505,23 +1623,45 @@ async fn penanganan_update(
     if ada.is_none() {
         return Ok(not_found("Data tidak ditemukan."));
     }
+    let siswa_ids = siswa_ids_from_body(&body);
+    if let Some(first) = siswa_ids.first() {
+        body["siswa_id"] = json!(first); // agar validasi parse_penanganan lolos
+    }
     let (p, mut errors) = parse_penanganan(&body);
-    let siswa: Option<(String, String)> = if errors.contains_key("siswa_id") {
-        None
-    } else {
-        db.query_row("SELECT nama, kelas FROM siswa WHERE id = ?", [p.siswa_id], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
-        .optional()
-        .map_err(|_| server_error())?
-    };
-    let Some((nama, kelas)) = siswa else {
-        errors.insert("siswa_id".into(), json!("Siswa tidak ditemukan."));
-        return Ok(field_errors(&errors));
-    };
+    let mut students: Vec<(i64, String, String)> = Vec::new();
+    if !siswa_ids.is_empty() {
+        for sid in &siswa_ids {
+            let found = db
+                .query_row("SELECT nama, kelas FROM siswa WHERE id = ?", [sid], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .optional()
+                .map_err(|_| server_error())?;
+            match found {
+                Some((nama, kelas)) => students.push((*sid, nama, kelas)),
+                None => {
+                    errors.insert("siswa_id".into(), json!("Siswa tidak ditemukan."));
+                }
+            }
+        }
+    } else if !errors.contains_key("siswa_id") {
+        let siswa: Option<(String, String)> = db
+            .query_row("SELECT nama, kelas FROM siswa WHERE id = ?", [p.siswa_id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()
+            .map_err(|_| server_error())?;
+        match siswa {
+            Some((nama, kelas)) => students.push((p.siswa_id, nama, kelas)),
+            None => {
+                errors.insert("siswa_id".into(), json!("Siswa tidak ditemukan."));
+            }
+        }
+    }
     if !errors.is_empty() {
         return Ok(field_errors(&errors));
     }
+    let (siswa_id, nama, kelas, detail) = ringkas_siswa(&students);
 
     let mut file = existing_file.clone();
     if let Some(image) = body.get("image").and_then(Value::as_str) {
@@ -1541,9 +1681,9 @@ async fn penanganan_update(
 
     db.execute(
         "UPDATE penanganan
-         SET tanggal = ?, siswa_id = ?, nama = ?, kelas = ?, aspek = ?, permasalahan = ?, arahan = ?, batas_waktu = ?, status = ?, koordinasi = ?, keterangan = ?, file = ?
+         SET tanggal = ?, siswa_id = ?, nama = ?, kelas = ?, detail = ?, aspek = ?, permasalahan = ?, arahan = ?, batas_waktu = ?, status = ?, koordinasi = ?, keterangan = ?, file = ?
          WHERE id = ? AND user_id = ?",
-        params![p.tanggal, p.siswa_id, nama, kelas, p.aspek, p.permasalahan, p.arahan,
+        params![p.tanggal, siswa_id, nama, kelas, detail.to_string(), p.aspek, p.permasalahan, p.arahan,
                 p.batas_waktu, p.status, p.koordinasi, p.keterangan, file, id, user.id],
     )
     .map_err(|_| server_error())?;
@@ -2194,6 +2334,146 @@ async fn users_delete(
     db.execute("DELETE FROM users WHERE id = ?", [id])
         .map_err(|_| server_error())?;
     Ok(ok_json(json!({ "ok": true })))
+}
+
+// ---------------------------------------------------------------------------
+// Profil pengguna (satu profil per user, dapat diisi semua role)
+// ---------------------------------------------------------------------------
+
+const PROFILE_SELECT: &str = "SELECT id, sekolah, nama_guru, nip, nama_kepsek, nip_kepsek, alamat, created_at, updated_at FROM profiles WHERE user_id = ?";
+
+struct ProfileParsed {
+    sekolah: String,
+    nama_guru: String,
+    nip: String,
+    nama_kepsek: String,
+    nip_kepsek: String,
+    alamat: String,
+}
+
+fn parse_profile(body: &Value) -> (ProfileParsed, Map<String, Value>) {
+    let p = ProfileParsed {
+        sekolah: get_str(body, "sekolah"),
+        nama_guru: get_str(body, "nama_guru"),
+        nip: get_str(body, "nip"),
+        nama_kepsek: get_str(body, "nama_kepsek"),
+        nip_kepsek: get_str(body, "nip_kepsek"),
+        alamat: get_str(body, "alamat"),
+    };
+    let mut errors = Map::new();
+    let rules = [
+        (&p.sekolah, "sekolah", "Sekolah", 200),
+        (&p.nama_guru, "nama_guru", "Nama Guru", 100),
+        (&p.nip, "nip", "NIP/NIPPPK", 50),
+        (&p.nama_kepsek, "nama_kepsek", "Nama Kepala Sekolah", 100),
+        (&p.nip_kepsek, "nip_kepsek", "NIP Kepala Sekolah", 50),
+        (&p.alamat, "alamat", "Alamat", 500),
+    ];
+    for (value, key, label, max) in rules {
+        if value.is_empty() || char_len(value) > max {
+            errors.insert(
+                key.into(),
+                json!(format!("{label} wajib diisi, maks {max} karakter.")),
+            );
+        }
+    }
+    (p, errors)
+}
+
+fn profile_row(db: &Connection, user_id: i64) -> Result<Option<Value>, Response> {
+    one_json(db, PROFILE_SELECT, [user_id]).map_err(|_| server_error())
+}
+
+async fn profile_get(State(st): State<Shared>, headers: HeaderMap) -> ApiResult {
+    let db = st.db.lock().unwrap();
+    let user = require_user(&db, &headers)?;
+    let data = profile_row(&db, user.id)?;
+    Ok(ok_json(json!({ "ok": true, "data": data })))
+}
+
+async fn profile_create(
+    State(st): State<Shared>,
+    headers: HeaderMap,
+    body: Result<Json<Value>, JsonRejection>,
+) -> ApiResult {
+    let db = st.db.lock().unwrap();
+    let user = require_user(&db, &headers)?;
+    let Some(body) = body_ok(body) else {
+        return Ok(invalid_data());
+    };
+    let (p, errors) = parse_profile(&body);
+    if !errors.is_empty() {
+        return Ok(field_errors(&errors));
+    }
+    let exists: Option<i64> = db
+        .query_row("SELECT id FROM profiles WHERE user_id = ?", [user.id], |r| {
+            r.get(0)
+        })
+        .optional()
+        .map_err(|_| server_error())?;
+    if exists.is_some() {
+        return Ok(bad_request(json!({
+            "ok": false,
+            "message": "Profil sudah diisi. Gunakan tombol Edit untuk mengubah data."
+        })));
+    }
+    db.execute(
+        "INSERT INTO profiles (user_id, sekolah, nama_guru, nip, nama_kepsek, nip_kepsek, alamat)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        params![
+            user.id,
+            p.sekolah,
+            p.nama_guru,
+            p.nip,
+            p.nama_kepsek,
+            p.nip_kepsek,
+            p.alamat
+        ],
+    )
+    .map_err(|_| server_error())?;
+    let data = profile_row(&db, user.id)?;
+    Ok(json_response(
+        StatusCode::CREATED,
+        json!({ "ok": true, "data": data }),
+    ))
+}
+
+async fn profile_update(
+    State(st): State<Shared>,
+    headers: HeaderMap,
+    body: Result<Json<Value>, JsonRejection>,
+) -> ApiResult {
+    let db = st.db.lock().unwrap();
+    let user = require_user(&db, &headers)?;
+    let Some(body) = body_ok(body) else {
+        return Ok(invalid_data());
+    };
+    let (p, errors) = parse_profile(&body);
+    if !errors.is_empty() {
+        return Ok(field_errors(&errors));
+    }
+    let changed = db
+        .execute(
+            "UPDATE profiles
+             SET sekolah = ?, nama_guru = ?, nip = ?, nama_kepsek = ?, nip_kepsek = ?,
+                 alamat = ?, updated_at = datetime('now')
+             WHERE user_id = ?",
+            params![
+                p.sekolah,
+                p.nama_guru,
+                p.nip,
+                p.nama_kepsek,
+                p.nip_kepsek,
+                p.alamat,
+                user.id
+            ],
+        )
+        .map_err(|_| server_error())?;
+    if changed == 0 {
+        return Ok(not_found("Profil belum diisi."));
+    }
+    let data = profile_row(&db, user.id)?;
+    Ok(ok_json(json!({ "ok": true, "data": data })))
 }
 
 // Pastikan AppState dipakai bila modul diubah (menghindari peringatan impor).
